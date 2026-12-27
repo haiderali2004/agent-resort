@@ -7,6 +7,7 @@ const { createPracticeRunner } = require('../src/main/practice-runner');
 const { autoAllowed } = require('../src/main/claude-runner');
 const agents = require('../src/main/agents');
 
+const named = (e, preset, name) => { const id = e.addPreset(preset); e.rename(id, name); return id; };
 const until = async (fn, ms = 4000) => { const t = Date.now(); while (!fn()) { if (Date.now() - t > ms) throw new Error('timed out'); await new Promise((r) => setTimeout(r, 5)); } };
 const make = (dir = fs.mkdtempSync(path.join(os.tmpdir(), 'resort-')), runner = createPracticeRunner({ stepMs: 10 })) =>
   ({ dir, e: new Engine({ agents, dataFile: path.join(dir, 'd.json'), workspace: path.join(dir, 'w'), runners: { practice: runner, live: runner } }) });
@@ -242,7 +243,7 @@ test('the instructor: hands out work side by side, passes files on, and never bl
     return { text: `${agent.name} says hi` };
   });
   e.setSettings({ maxParallel: 1 });
-  const boss = e.addPreset('boss'); e.addPreset('prompts'); e.addPreset('bugs');
+  const boss = named(e, 'boss', 'Adam'); named(e, 'prompts', 'Iris'); named(e, 'bugs', 'Rex');
   assert.throws(() => e.addPreset('boss'), /already/);
   const id = e.submit(boss, 'go'); await until(() => task(e, id).status === 'done');
   assert.match(reply[0], /### Iris \(Prompt engineer\) finished\nIris says hi\nFiles: Iris\/out\/p\.md/);
@@ -261,7 +262,7 @@ test('the instructor: stop stops everyone, stopping a helper is reported, and jo
     n++; if (hold) await new Promise((r, x) => controller.signal.addEventListener('abort', () => x(new Error('stopped'))));
     return { text: 'ok' };
   });
-  let hold = true; e.setSettings({ maxParallel: 2 }); const boss = e.addPreset('boss');
+  let hold = true; e.setSettings({ maxParallel: 2 }); const boss = named(e, 'boss', 'Adam');
   const a = e.submit(boss, 'go'); await until(() => e.tasks.filter((t) => t.parentId === a && t.status === 'running').length === 2);
   e.stop(a); await until(() => e.tasks.every((t) => t.status === 'stopped')); assert.equal(e.waiters.size, 0);
   const b = e.submit(boss, 'go'); await until(() => e.tasks.some((t) => t.parentId === b && t.status === 'running'));
@@ -278,7 +279,7 @@ test('the log keeper: gets old and new logs, live ones too, and never his own', 
     if (agent.id === 'posts') throw new Error('disk on fire'); return { text: 'All good' };
   });
   const old = e.submit('web', 'before he came'); await until(() => task(e, old).status === 'done'); assert.equal(e.pickups.length, 0);
-  const id = e.addPreset('logs'), root = path.join(dir, 'w', id), index = () => fs.readFileSync(path.join(root, 'index.md'), 'utf8');
+  const id = named(e, 'logs', 'Zain'), root = path.join(dir, 'w', id), index = () => fs.readFileSync(path.join(root, 'index.md'), 'utf8');
   assert.match(index(), /Zara \| done, practice \| before he came \| logs\/\d{4}-\d\d-\d\d\/\d{4}-web-/); assert.equal(e.pickups.length, 0);
   e.collectEvery = 10; const b = e.submit('posts', 'write'); await until(() => e.pickups.length > 0); assert.equal(task(e, b).status, 'running');
   await until(() => task(e, b).status === 'failed');
@@ -315,9 +316,15 @@ test('pictures: right request, clear errors, and only one model', async () => {
 test('image maker needs its key in live mode, names files safely and never overwrites', async () => {
   let names, over;
   const { e, dir } = make(undefined, async ({ on }) => { names = ['../../Red Chair!.png', 'red chair', ''].map((n) => on.savePicture(n, { data: JPG, ext: 'jpg' })); for (let i = 0; i < 9; i++) over = on.canPaint(); return { text: 'ok' }; });
-  const id = e.addPreset('images'); e.hasKey = (k) => k !== 'cloudflare'; e.setSettings({ mode: 'live' });
+  const id = named(e, 'images', 'Layla'); e.hasKey = (k) => k !== 'cloudflare'; e.setSettings({ mode: 'live' });
   assert.throws(() => e.submit(id, 'x'), /Cloudflare details/); e.hasKey = () => true;
   const t = e.submit(id, 'x'); await until(() => task(e, t).status === 'done');
   assert.deepEqual(names, ['red-chair.jpg', 'red-chair-2.jpg', 'picture.jpg']); assert.match(over, /8 pictures/); assert.equal(task(e, t).files.length, 3);
   assert.match(e._team().find((a) => a.name === 'Layla').can, /make pictures/); assert.ok(!fs.existsSync(path.join(dir, 'Red Chair!.png')));
+});
+
+test('names: ready-made agents use their job, 30 letters fit, and old cut names are repaired', () => {
+  const { e, dir } = make(); const id = e.addPreset('listings'); assert.equal(e.agent(id).name, 'Product listing writer');
+  e.rename(id, 'Product listing writ'); const c = e.addPreset('clips'); e.rename(c, 'My own name');
+  const { e: e2 } = make(dir); assert.equal(e2.agent(id).name, 'Product listing writer'); assert.equal(e2.agent(c).name, 'My own name');
 });

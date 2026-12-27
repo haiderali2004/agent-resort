@@ -66,7 +66,7 @@ You can add 20, and up to 4 work at the same time. **Edit** under an agent's nam
 ## The Instructor
 
 Add him from **Add agent**. Tell him what you want and, if you like, who should do it:
-"Ask Iris for a landing page prompt, give it to Zara, then have Rex check the page."
+"Ask the Prompt engineer for a landing page prompt, give it to the Website maker, then have the Bug hunter check the page."
 
 - He passes text and files from one agent to the next and reports back at the end.
 - One instruction can give out 12 jobs at most. Every job uses that agent's own model and limits.

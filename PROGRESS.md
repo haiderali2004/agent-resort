@@ -19,6 +19,8 @@ Last updated: 2026-12-27
 - v0.3.2: Z.ai as a second free service, now Leo's default. Services live in `src/main/providers.js`
 - v0.4: add, edit and remove agents in the app (`src/main/custom.js`), six ready-made ones, room for 12
 - v0.4.1: five more ready-made agents: client finder, listing writer, clip planner, PC deal checker, exam maker
+- v0.6.1: fixed: a continued conversation kept its first instructions, so the Instructor missed agents added later and edited notes were ignored (`briefMark`)
+- v0.6.1: new agents are named after their job; names up to 30 letters
 - v0.6: Image maker on Cloudflare Workers AI (`images.js`), picture previews in the task list
 - v0.5: Instructor (`_handOut` in `engine.js`, `ask_agents` tool in `claude-runner.js`), rides the duck in the pool
 - v0.5: Log keeper (`log-keeper.js`) with drones; every flight matches a log that was saved
@@ -26,7 +28,7 @@ Last updated: 2026-12-27
 
 ## Tested
 - v0.3 packaged app on Linux: a full task through the real Claude Code program, update check, damaged and good downloads
-- `npm test`: 26 tests. Five of them drive the real Claude Code program against a fake local API
+- `npm test`: 28 tests. Six of them drive the real Claude Code program against a fake local API
 - The full app in Practice mode on Linux, checked with screenshots
 - The owner started v0.1 on Windows 10 with Node 26, and confirmed v0.3.2 works
 

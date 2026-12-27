@@ -70,8 +70,11 @@ class Engine extends EventEmitter {
     this.brains = {};
     this.notes = {};
     this.custom = [];
+    this.briefs = {}; // which version of its instructions each conversation has seen
     this.closed = false;
     this._load();
+    // Names were once cut at 20 letters. Put back the ones that were a job title.
+    for (const a of [...agents, ...this.custom]) if (a.job?.length > 20 && this.names[a.id] === a.job.slice(0, 20).trim()) this.names[a.id] = a.job;
     this.agents = [...agents, ...this.custom.map(toAgent)].map((a) => ({ ...a, name: this.names[a.id] || a.name }));
     for (const a of this.active()) a.brain = this._validBrain(a, this.brains[a.id]) || (PROVIDERS[a.brain] ? { provider: a.brain, model: PROVIDERS[a.brain].defaultModel } : { provider: 'claude' });
     for (const a of this.active()) fs.mkdirSync(this.cwd(a.id), { recursive: true });
@@ -96,6 +99,7 @@ class Engine extends EventEmitter {
       this.names = d.names || {};
       this.brains = d.brains || {};
       this.notes = d.notes || {};
+      this.briefs = d.briefs || {};
       this.custom = (d.custom || []).filter((c) => /^[a-z0-9-]{3,50}$/.test(c?.id)).flatMap((c) => { try { return [cleanDef(c, c.id)]; } catch { return []; } });
     } catch {
       // Keep the damaged file for inspection instead of overwriting it.
@@ -111,8 +115,8 @@ class Engine extends EventEmitter {
   save() {
     fs.mkdirSync(path.dirname(this.dataFile), { recursive: true });
     const tmp = this.dataFile + '.tmp';
-    const { settings, sessions, names, brains, notes, custom } = this;
-    fs.writeFileSync(tmp, JSON.stringify({ settings, sessions, names, brains, notes, custom, tasks: this.tasks }));
+    const { settings, sessions, names, brains, notes, custom, briefs } = this;
+    fs.writeFileSync(tmp, JSON.stringify({ settings, sessions, names, brains, notes, custom, briefs, tasks: this.tasks }));
     fs.renameSync(tmp, this.dataFile);
   }
 
@@ -173,7 +177,7 @@ class Engine extends EventEmitter {
     if (!Object.hasOwn(PRESETS, presetId)) throw new Error('That agent is not ready yet.');
     if (this.custom.some((c) => c.preset === presetId)) throw new Error('That agent is already on the island.');
     const p = PRESETS[presetId], taken = (n) => this.active().some((a) => a.name.toLowerCase() === n.toLowerCase());
-    let name = p.name; for (let i = 2; taken(name); i++) name = `${p.name} ${i}`;
+    let name = p.job; for (let i = 2; taken(name); i++) name = `${p.job} ${i}`;
     return this.addAgent({ ...p, name, preset: presetId }, p.brain);
   }
 
@@ -198,6 +202,7 @@ class Engine extends EventEmitter {
     this.tasks = this.tasks.filter((t) => t.agentId !== agentId);
     for (const k of Object.keys(this.sessions)) if (k === agentId || k.startsWith(`${agentId}:`)) delete this.sessions[k];
     for (const m of [this.names, this.brains, this.notes, this.stations]) delete m[agentId];
+    for (const k of Object.keys(this.briefs)) if (k === agentId || k.startsWith(`${agentId}:`)) delete this.briefs[k];
     this._changed(true);
   }
 
@@ -212,7 +217,7 @@ class Engine extends EventEmitter {
   }
 
   rename(agentId, name) {
-    name = String(name || '').trim().slice(0, 20);
+    name = String(name || '').trim().slice(0, 30);
     if (!name) throw new Error('A name is needed');
     this._nameFree(name, agentId);
     this.agent(agentId).name = name;
@@ -414,6 +419,7 @@ class Engine extends EventEmitter {
         }
       },
       problem: (text) => { this._log(task, 'problem', text); this._changed(); },
+      briefMark: (mark) => { if (mark) this.briefs[sessionKey] = mark; return this.briefs[sessionKey]; },
       session: (id) => { if (task.mode === 'live') this.sessions[sessionKey] = id; },
       forgetSession: () => { delete this.sessions[sessionKey]; },
       approve: (tool, input, detail) => {

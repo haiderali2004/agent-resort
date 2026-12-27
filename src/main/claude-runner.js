@@ -1,6 +1,7 @@
 'use strict';
 // Live mode: runs one task on Claude Code through the Claude Agent SDK.
 const path = require('path');
+const { createHash } = require('crypto');
 const { isInside } = require('./inside');
 const { SHAPES } = require('./images');
 const { provider, providerEnv, providerError } = require('./providers');
@@ -81,11 +82,16 @@ function createClaudeRunner({ env, maxTurns = 80, getKey = () => '', findProgram
     const program = findProgram(); // undefined: let the SDK use its own copy (running from source)
     if (program === null) throw new Error('Claude Code is not installed on this computer. Open Command Prompt, run "npm install -g @anthropic-ai/claude-code", then try again.');
 
+    // Claude Code keeps the instructions a conversation started with. When the role, notes or team have changed
+    // since then, the change has to travel in the message itself or the agent never hears of it.
+    const brief = role + team, mark = createHash('sha256').update(brief).digest('hex').slice(0, 16);
+    const news = `[From the app: your instructions changed since this conversation began. These replace the old ones, also where you said something different earlier.]\n\n${brief}\n\n[The user's new message:]\n`;
+
     const attempt = async (resume) => {
       let stderr = '';
       let final = null;
       const q = query({
-        prompt: task.prompt,
+        prompt: resume && on.briefMark() !== mark ? news + task.prompt : task.prompt,
         options: {
           abortController: controller,
           pathToClaudeCodeExecutable: program,
@@ -141,6 +147,7 @@ function createClaudeRunner({ env, maxTurns = 80, getKey = () => '', findProgram
         }[final.subtype];
         throw new Error(why || final.result || (final.errors || []).join('\n') || final.subtype);
       }
+      on.briefMark(mark);
       return { text: final.result };
     };
 

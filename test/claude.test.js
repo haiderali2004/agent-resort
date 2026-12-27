@@ -6,6 +6,7 @@ const http = require('http'), fs = require('fs'), os = require('os'), path = req
 const { Engine } = require('../src/main/engine');
 const { createClaudeRunner } = require('../src/main/claude-runner');
 const agents = require('../src/main/agents');
+const named = (e, preset, name) => { const id = e.addPreset(preset); e.rename(id, name); return id; };
 const until = async (fn, ms = 60000) => { const t = Date.now(); while (!fn()) { if (Date.now() - t > ms) throw new Error('timed out'); await new Promise((r) => setTimeout(r, 20)); } };
 
 function fakeApi(reply) {
@@ -126,7 +127,7 @@ test('live instructor: Claude Code really calls the other agents and gets their 
   });
   const live = e.runners.live; e.runners.live = async (o) => { if (!o.agent.lead) await new Promise((r) => setTimeout(r, wait)); return live(o); };
   try {
-    e.setSettings({ maxParallel: 1 }); const boss = e.addPreset('boss'); e.addPreset('prompts');
+    e.setSettings({ maxParallel: 1 }); const boss = named(e, 'boss', 'Adam'); named(e, 'prompts', 'Iris');
     const id = e.submit(boss, 'Ask Iris for a prompt'); const t = e.tasks.find((x) => x.id === id);
     await until(() => !['queued', 'running', 'waiting'].includes(t.status), 390000);
     assert.equal(t.status, 'done', t.error); assert.equal(t.result, 'Iris wrote it.');
@@ -143,11 +144,27 @@ test('live image maker: Claude Code makes a picture, sees it on Claude, and repo
     return { type: 'tool_use', name: 'mcp__resort__make_image', input: { prompt: /second/.test(msgs) ? 'fail' : 'a red barber chair', shape: 'square', file_name: 'chair' } };
   });
   try {
-    const id = e.addPreset('images'); e.setBrain(id, { provider: 'claude' });
+    const id = named(e, 'images', 'Layla'); e.setBrain(id, { provider: 'claude' });
     const run = async (p) => { const i = e.submit(id, p), t = e.tasks.find((x) => x.id === i); await until(() => !['queued', 'running', 'waiting'].includes(t.status)); assert.equal(t.status, 'done', t.error); return t; };
     const t = await run('a chair'); assert.deepEqual(t.files, ['chair.png']); assert.ok(fs.readFileSync(path.join(dir, 'w', id, 'chair.png')).equals(PNG));
     assert.equal(painted[0].prompt, 'a red barber chair'); assert.match(last.at(-1), /"type":"image"/); assert.equal(e.approvals.size, 0);
     e.setBrain(id, { provider: 'zai', model: 'glm-4.7-flash' }); last.length = 0; await run('another chair'); assert.ok(!/"type":"image"/.test(last.at(-1))); assert.match(last.at(-1), /unchecked/);
     const bad = await run('second one'); assert.deepEqual(bad.files, []); assert.match(last.at(-1), /Today is used up/);
+  } finally { e.close(); api.server.close(); }
+});
+
+test('a continued conversation hears about new team members, notes and roles, once', { timeout: 120000 }, async () => {
+  const { api, e } = await setup(() => ({ type: 'text', text: 'ok' }));
+  const run = async (id, p) => { const i = e.submit(id, p), t = e.tasks.find((x) => x.id === i); await until(() => !['queued', 'running', 'waiting'].includes(t.status)); assert.equal(t.status, 'done', t.error); assert.equal(t.prompt, p); return JSON.stringify(api.seen.at(-1).messages); };
+  const times = (s, w) => s.split(w).length - 1;
+  try {
+    const boss = named(e, 'boss', 'Adam');
+    assert.equal(times(await run(boss, 'one'), 'instructions changed'), 0);
+    named(e, 'images', 'Layla');
+    const two = await run(boss, 'two'); assert.equal(times(two, 'instructions changed'), 1); assert.match(two, /Layla, Image maker\\?\. Can: write files, make pictures/);
+    assert.equal(times(await run(boss, 'three'), 'instructions changed'), 1);
+    e.setNotes(boss, 'Always answer in Urdu.'); assert.match(await run(boss, 'four'), /Always answer in Urdu/);
+    delete e.briefs[boss]; assert.equal(times(await run(boss, 'five'), 'instructions changed'), 3); // conversations from before this fix
+    e.newConversation(boss); assert.equal(times(await run(boss, 'six'), 'instructions changed'), 0);
   } finally { e.close(); api.server.close(); }
 });

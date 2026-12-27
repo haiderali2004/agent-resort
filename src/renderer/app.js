@@ -76,7 +76,7 @@ function drawWho() {
   const a = agentOf(selected), w = $('#who'), shown = [a.id, a.job, a.color].join('|');
   if (w.dataset.id !== shown) {
     w.dataset.id = shown;
-    const name = el('input', { value: a.name, maxLength: 20, title: 'Click to rename' }); name.setAttribute('aria-label', 'Agent name');
+    const name = el('input', { value: a.name, maxLength: 30, title: 'Click to rename' }); name.setAttribute('aria-label', 'Agent name');
     name.onchange = async () => { if (await act(() => window.resort.rename(a.id, name.value).then(() => true))() !== true) name.value = agentOf(a.id).name; };
     name.onkeydown = (e) => { if (e.key === 'Enter') name.blur(); };
     w.replaceChildren(el('div', { className: 'head' }, dot(a), name, el('span', { className: 'job', textContent: a.job })),
@@ -154,7 +154,7 @@ function drawFeed(jump) {
 function drawNames() {
   const note = $('#names-note'); note.textContent = 'Click a name and type. It saves when you press Enter or click away.';
   $('#names').replaceChildren(...active().map((a) => {
-    const box = el('input', { value: a.name, maxLength: 20, autocomplete: 'off', spellcheck: false });
+    const box = el('input', { value: a.name, maxLength: 30, autocomplete: 'off', spellcheck: false });
     box.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); box.blur(); } };
     box.onchange = async () => {
       const old = agentOf(a.id).name;
