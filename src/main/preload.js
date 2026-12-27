@@ -31,5 +31,10 @@ contextBridge.exposeInMainWorld('resort', {
   newConversation: (agentId) => call('new-conversation', agentId),
   openFolder: (agentId) => call('open-folder', agentId),
   openFile: (agentId, rel) => call('open-file', agentId, rel),
+  bin: (id) => call('bin', id),
+  binOpen: (id) => call('bin-open', id),
+  binShow: (id) => call('bin-show', id),
+  binText: (id) => call('bin-text', id),
+  onEscape: (fn) => { ipcRenderer.on('escape', () => fn()); },
   onState: (fn) => { ipcRenderer.on('state', (_e, s) => fn(s)); },
 });

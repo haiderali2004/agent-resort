@@ -108,3 +108,11 @@ The logs stay on this computer and are never deleted by the app, so clear old on
 ## Word and PDF files
 
 Every agent can save Word and PDF files. Attached files can be read without a question; any other file outside the agent's folder still needs your OK.
+
+## File bins and pigeons
+
+Every file your agents make also shows in one of six bins beside the library: Pictures, Videos, Audio, Websites, Documents and Other. Click a bin, or its name, to search, filter by agent, preview and open files.
+
+- The bins only point at the files in each agent's folder. Nothing is moved, copied or deleted.
+- A file is on record as soon as its task ends. The pigeon only shows it arriving.
+- If your computer is set to show fewer animations, the pigeons sit on the library roof and files go straight in.

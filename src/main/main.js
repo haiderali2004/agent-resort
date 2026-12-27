@@ -1,5 +1,5 @@
 'use strict';
-const { app, BrowserWindow, ipcMain, shell, Notification, session, clipboard, nativeImage, dialog } = require('electron');
+const { app, BrowserWindow, ipcMain, shell, Notification, session, clipboard, nativeImage, dialog, protocol } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { Engine } = require('./engine');
@@ -12,6 +12,8 @@ const { PROVIDERS, provider, checkKey } = require('./providers');
 const { createClaudeRunner } = require('./claude-runner');
 const { isInside } = require('./inside');
 const { findClaude } = require('./find-claude');
+const { BINS } = require('./file-kinds');
+const { SCHEME, serve } = require('./file-scheme');
 const { Updater } = require('./updater');
 const { createPracticeRunner } = require('./practice-runner');
 
@@ -20,17 +22,21 @@ if (process.env.AGENT_RESORT_HOME) app.setPath('userData', process.env.AGENT_RES
 app.setAppUserModelId('app.agentresort.desktop'); // Windows needs this for notifications
 if (!app.requestSingleInstanceLock()) app.quit();
 
+protocol.registerSchemesAsPrivileged([{ scheme: SCHEME, privileges: { standard: true, secure: true, stream: true, supportFetchAPI: true, corsEnabled: true } }]);
+
 let win, engine;
 // Opening these runs nothing by itself. Anything else is only shown in its folder.
-const SAFE_TO_OPEN = new Set(['.html', '.htm', '.md', '.txt', '.csv', '.json', '.svg', '.png', '.jpg', '.jpeg', '.webp', '.gif', '.pdf', '.css', '.docx', '.srt', '.mp4', '.mov', '.webm', '.mkv', '.mp3', '.wav', '.m4a']);
+const SAFE_TO_OPEN = new Set(['.html', '.htm', '.md', '.txt', '.csv', '.json', '.svg', '.png', '.jpg', '.jpeg', '.webp', '.gif', '.pdf', '.css', '.docx', '.srt', '.mp4', '.mov', '.webm', '.mkv', '.mp3', '.wav', '.m4a', '.xlsx', '.pptx']);
 
 function createWindow() {
   win = new BrowserWindow({
     width: 1360, height: 840, minWidth: 940, minHeight: 620,
     title: 'Agent Resort', icon: app.isPackaged ? undefined : path.join(__dirname, '../../build/icon.png'), backgroundColor: '#8fd6de', autoHideMenuBar: true,
-    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true },
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true, plugins: true }, // plugins: the built-in PDF viewer
   });
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  // Esc also has to work while the keyboard is inside a previewed page.
+  win.webContents.on('before-input-event', (_e, k) => { if (k.type === 'keyDown' && k.key === 'Escape') win.webContents.send('escape'); });
   win.webContents.on('will-navigate', (e) => e.preventDefault());
   win.loadFile(path.join(__dirname, '../renderer/index.html'), { hash: TEST ? 'test' : '' });
 }
@@ -55,6 +61,15 @@ app.whenReady().then(() => {
     workspace: home ? path.join(home, 'workspace') : path.join(app.getPath('documents'), 'Agent Resort'),
     runners: { practice: createPracticeRunner({ stepMs: Number(process.env.AGENT_RESORT_STEP) || 4500 }), live: createClaudeRunner({ paint: paintWithKey, hear, pdf: htmlToPdf, ffmpeg: () => findFfmpeg(), findProgram: () => (app.isPackaged ? findClaude() : undefined), getKey: (id) => keys[id].get(), serviceBase, serviceDir: (id) => inData(`${id}-sessions`) }) },
   });
+
+  /** A small JPEG of a picture or video, or null when this computer cannot make one. */
+  const small = async (full) => {
+    try {
+      const img = /\.(mp4|mov|m4v|webm)$/i.test(full) ? await nativeImage.createThumbnailFromPath(full, { width: 460, height: 460 }) : /\.(png|jpe?g)$/i.test(full) ? nativeImage.createFromPath(full) : null;
+      return !img || img.isEmpty() ? null : (img.getSize().width > 460 ? img.resize({ width: 460, quality: 'good' }) : img).toJPEG(82);
+    } catch { return null; }
+  };
+  protocol.handle(SCHEME, (request) => serve(request, { workspace: engine.workspace, small }));
 
   // Only an installer made for a GitHub release carries an update address.
   const canUpdate = app.isPackaged && fs.existsSync(path.join(process.resourcesPath, 'app-update.yml'));
@@ -152,15 +167,25 @@ app.whenReady().then(() => {
     const err = await shell.openPath(engine.cwd(agentId));
     if (err) throw new Error(err);
   });
+  const openSafely = async (full) => {
+    if (!SAFE_TO_OPEN.has(path.extname(full).toLowerCase())) return shell.showItemInFolder(full);
+    const err = await shell.openPath(full);
+    if (err) throw new Error(err);
+  };
+  handle('bin', (id) => { if (!BINS.some((b) => b.id === id)) throw new Error('No such bin'); return engine.bins.list(id, (a) => engine.agents.find((x) => x.id === a)); });
+  handle('bin-open', (id) => openSafely(engine.bins.pathOf(id)));
+  handle('bin-show', (id) => { shell.showItemInFolder(engine.bins.pathOf(id)); });
+  handle('bin-text', async (id) => {
+    const h = await fs.promises.open(engine.bins.pathOf(id)), max = 200000;
+    try { const { size } = await h.stat(), b = Buffer.alloc(Math.min(size, max)); await h.read(b, 0, b.length, 0); return { text: b.toString('utf8'), cut: size > max }; } finally { await h.close(); }
+  });
   handle('open-file', async (agentId, rel) => {
     engine.agent(agentId);
     const root = engine.cwd(agentId);
     const full = path.resolve(root, String(rel));
     if (!isInside(root, full)) throw new Error('That file is outside the agent\'s folder');
     if (!fs.existsSync(full)) throw new Error('That file is no longer there');
-    if (!SAFE_TO_OPEN.has(path.extname(full).toLowerCase())) return shell.showItemInFolder(full);
-    const err = await shell.openPath(full);
-    if (err) throw new Error(err);
+    return openSafely(full);
   });
 
   createWindow();

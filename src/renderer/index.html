@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: resort-file:; media-src resort-file:; frame-src resort-file:">
 <title>Agent Resort</title>
 <link rel="stylesheet" href="style.css">
 </head>
@@ -10,6 +10,7 @@
 <main id="stage">
   <canvas id="island" aria-label="3D island where the agents move around"></canvas>
   <div id="labels" aria-hidden="true"></div>
+  <div id="bins" role="group" aria-label="File bins"></div>
   <header id="top">
     <h1>Agent Resort</h1>
     <div class="seg" role="group" aria-label="Mode">
@@ -72,6 +73,12 @@
   <div id="keys"></div>
   <p class="hint">Keys are stored encrypted on this computer. Free services may keep what you send, so leave out client and private data.</p>
   <label>Work folder</label><p id="workspace" class="path"></p>
+</dialog>
+<dialog id="files" aria-labelledby="files-title">
+  <form method="dialog"><span id="files-icon"></span><h2 id="files-title"></h2><p id="files-note" class="hint" aria-live="polite"></p><button type="button" id="files-back">Back to the list</button><button class="x" aria-label="Close" title="Close">×</button></form>
+  <div id="files-tools"><input id="files-find" type="search" placeholder="Search by name" aria-label="Search files"><select id="files-who" aria-label="Show files from"></select></div>
+  <div id="files-list"></div>
+  <div id="files-view" hidden></div>
 </dialog>
 <div id="toast" role="alert"></div>
 <script src="bundle.js"></script>

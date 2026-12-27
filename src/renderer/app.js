@@ -1,4 +1,6 @@
 import { World } from './world.js';
+import { BINS } from '../main/file-kinds.js';
+import { openBin, refresh, setupFiles } from './files.js';
 
 const $ = (s) => document.querySelector(s);
 const el = (tag, props = {}, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids.filter((k) => k != null)); return n; };
@@ -236,7 +238,32 @@ function syncPeople() {
   if (!agentOf(selected)) { selected = now[0].id; $('#prompt').value = drafts[selected] || ''; world.select(selected, false); }
 }
 
-function draw(jump) { syncPeople(); drawTop(); drawCrew(); drawApprovals(); drawWho(); drawFeed(jump); for (const a of active()) world.go(a.id, state.stations[a.id]?.station || 'pool'); flyDrones(); }
+function draw(jump) { syncPeople(); drawTop(); drawCrew(); drawApprovals(); drawWho(); drawFeed(jump); for (const a of active()) world.go(a.id, state.stations[a.id]?.station || 'pool'); flyDrones(); flyPigeons(); refresh(state.bins.rev); }
+
+let lastDelivery = null; const onTheWay = {}, binTags = new Map(), calm = matchMedia('(prefers-reduced-motion: reduce)');
+/** The files are already on record. Each bin's number waits for the pigeon, and is simply right after a restart. */
+function flyPigeons() {
+  const newest = state.deliveries.at(-1)?.n || 0;
+  if (lastDelivery !== null) for (const d of state.deliveries) if (d.n > lastDelivery) {
+    if (calm.matches) { for (const f of d.files) world.delivery.bump(f.bin); continue; }
+    for (const f of d.files) if (f.isNew) onTheWay[f.bin] = (onTheWay[f.bin] || 0) + 1;
+    world.delivery.send(d.agentId, d.files);
+  }
+  lastDelivery = newest; drawBins();
+}
+function drawBins() {
+  for (const { id, title } of BINS) { const n = Math.max(0, (state.bins.counts[id] || 0) - (onTheWay[id] || 0)), b = binTags.get(id); if (b && b.count.textContent !== String(n)) { b.count.textContent = n; b.name.setAttribute('aria-label', `${title}, ${n} ${n === 1 ? 'file' : 'files'}`); } }
+}
+function setupBins() {
+  BINS.forEach(({ id, title, color }, i) => {
+    const name = el('button', { className: 'bin-name', textContent: title, onclick: () => pickBin(id) }), count = el('span', { className: 'bin-count' }); name.style.setProperty('--c', color);
+    name.onpointerenter = name.onfocus = () => world.delivery.hover(id); name.onpointerleave = name.onblur = () => world.delivery.hover(null);
+    $('#bins').append(name, count); const at = world.delivery.bins[i].at; binTags.set(id, { name, count, top: at.clone().add({ x: 0.1, y: 0, z: i % 2 ? 2.95 : 1.2 }), low: at.clone().add({ x: 0.62, y: 1.45, z: 0.5 }) });
+  });
+  world.delivery.onArrive = (f) => { if (!f.isNew) return; onTheWay[f.bin]--; drawBins(); const c = binTags.get(f.bin).count; c.classList.remove('up'); void c.offsetWidth; c.classList.add('up'); };
+  world.delivery.setStill(calm.matches); calm.onchange = () => world.delivery.setStill(calm.matches);
+}
+const pickBin = act((id) => openBin(id));
 
 let lastPickup = null;
 /** One flight for each log the app really saved since the last look. */
@@ -294,6 +321,7 @@ const put = (n, p, dy) => { n.style.display = p.on ? '' : 'none'; if (p.on) n.st
 function drawLabels() {
   for (const [n, s] of signs) put(n, world.project(s.at), '-50%');
   const placed = [];
+  for (const b of binTags.values()) { const at = world.project(b.top); put(b.name, at, '-50%'); if (at.on) placed.push({ x: at.x, y: at.y + 13, half: b.name.textContent.length * 4 + 10, h: 26 }); put(b.count, world.project(b.low), '-50%'); }
   for (const a of active()) {
     const n = tags.get(a.id), d = doing(a.id), p = world.project(world.headOf(a.id));
     // Tags that would cover each other are stacked. Sizes are estimated, so no layout work per frame.
@@ -310,13 +338,15 @@ async function start() {
   state = await window.resort.state();
   world = new World($('#island'), active());
   for (const s of world.signs) { const n = el('div', { className: 'sign', textContent: s.title }); signs.push([n, s]); $('#labels').append(n); }
+  setupBins(); setupFiles();
   selected = active()[0].id; world.select(selected, false); draw(true);
   window.resort.onState((s) => { state = s; draw(); });
 
   const canvas = $('#island'); let down;
   canvas.addEventListener('pointerdown', (e) => { down = [e.clientX, e.clientY]; });
-  canvas.addEventListener('pointerup', (e) => { if (down && Math.hypot(e.clientX - down[0], e.clientY - down[1]) < 5) { const id = world.pick(e.clientX, e.clientY); if (id) select(id); } });
-  canvas.addEventListener('pointermove', (e) => canvas.classList.toggle('over', !e.buttons && !!world.pick(e.clientX, e.clientY)));
+  canvas.addEventListener('pointerup', (e) => { if (down && Math.hypot(e.clientX - down[0], e.clientY - down[1]) < 5) { const { agent, bin } = world.pick(e.clientX, e.clientY); if (agent) select(agent); else if (bin) pickBin(bin); } });
+  canvas.addEventListener('pointermove', (e) => { const { agent, bin } = e.buttons ? {} : world.pick(e.clientX, e.clientY); canvas.classList.toggle('over', !!(agent || bin)); world.delivery.hover(bin); });
+  canvas.addEventListener('pointerleave', () => world.delivery.hover(null));
   new ResizeObserver(() => { world.resize(); world.render(); drawLabels(); }).observe($('#stage'));
 
   $('#attach').onclick = act(async () => { const got = await window.resort.pickFiles(); attached = [...new Set([...attached, ...got])].slice(0, 10); drawAttached(); $('#prompt').focus(); });

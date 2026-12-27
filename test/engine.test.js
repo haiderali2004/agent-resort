@@ -346,3 +346,34 @@ test('documents: raw HTML and unsafe links never become live', async () => {
   assert.doesNotMatch(h, /<script|javascript:|<img/); assert.match(h, /href="https:\/\/b\.com"/);
   assert.equal((await D.toDocx('# A\n\n| a | b |\n|---|---|\n| 1 | 2 |')).subarray(0, 2).toString(), 'PK');
 });
+
+test('file bins: old files, one entry per file, survives restarts, agents keep their own lists', async () => {
+  const fs = require('fs'), os = require('os'), path = require('path'), { Engine } = require('../src/main/engine');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'resort-bins-')), w = path.join(dir, 'w'), put = (f, text = 'x') => { fs.mkdirSync(path.dirname(path.join(w, f)), { recursive: true }); fs.writeFileSync(path.join(w, f), text); };
+  put('web/old.PNG'); put('web/from-research/copy.md'); put('web/node_modules/a.js'); put('image-maker-ab12/kept.jpg'); put('log-keeper-ab12/logs/x.md'); put('log-keeper-ab12/index.md');
+  let make = () => {};
+  const open = () => new Engine({ agents: require('../src/main/agents'), dataFile: path.join(dir, 'd.json'), workspace: w, runners: { practice: async () => { make(); return { text: 'ok' }; } } });
+  const run = async (e, id) => { const n = e.submit(id, 'go'), t = e.tasks.find((x) => x.id === n); while (t.status !== 'done') await new Promise((r) => setTimeout(r, 5)); return t; };
+  let e = open(); assert.deepEqual(e.bins.counts(), { pictures: 2 }); assert.equal(e.deliveries.length, 0);
+  assert.equal(e.bins.list('pictures').find((f) => f.file === 'kept.jpg').agent, 'Image maker');
+  make = () => { for (const f of ['a.mp4', 'b.mp3', 'site/index.html', 'c.docx', 'd.zip']) put(`helper/${f}`); };
+  const t = await run(e, 'helper'); assert.equal(t.files.length, 5);
+  assert.deepEqual(e.bins.counts(), { pictures: 2, videos: 1, audio: 1, websites: 1, documents: 1, other: 1 }); assert.equal(e.deliveries.length, 1); assert.equal(e.deliveries[0].files.length, 5);
+  e._deliver(e.agent('helper'), t.files); assert.equal(e.deliveries.length, 1); // told twice
+  make = () => put('helper/c.docx', 'longer now'); await run(e, 'helper'); assert.equal(e.bins.counts().documents, 1); assert.deepEqual(e.deliveries[1].files, [{ bin: 'documents', isNew: false }]);
+  make = () => {}; await run(e, 'research'); assert.equal(e.deliveries.length, 2); // no file, no pigeon
+  e.close(); e = open(); assert.equal(e.bins.counts().documents, 1); assert.equal(e.deliveries.length, 0);
+  fs.unlinkSync(path.join(w, 'helper/d.zip')); assert.equal(e.bins.list('other')[0].missing, true); assert.throws(() => e.bins.pathOf('helper/d.zip'), /not found/i); assert.throws(() => e.bins.pathOf('web/../d.json'));
+  e.close(); fs.writeFileSync(path.join(dir, 'files.json'), '{broken'); e = open(); assert.equal(e.bins.counts().pictures, 2); e.close();
+});
+
+test('showing files in the window: parts of files work, and nothing outside the agent folders is served', async () => {
+  const fs = require('fs'), os = require('os'), path = require('path'), { serve } = require('../src/main/file-scheme');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'resort-show-')), workspace = path.join(dir, 'w'); fs.mkdirSync(path.join(workspace, 'web/.transcripts'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'secret.txt'), 's'); fs.writeFileSync(path.join(workspace, 'web/.transcripts/x'), 's'); fs.writeFileSync(path.join(workspace, "web/my clip #1.mp4"), '0123456789'); fs.writeFileSync(path.join(workspace, 'web/p.html'), '<p>');
+  const get = (u, headers) => serve(new Request(`http://${u}`, { headers }), { workspace, small: async () => null });
+  let r = await get('web/my%20clip%20%231.mp4', { range: 'bytes=2-4' }); assert.equal(r.status, 206); assert.equal(await r.text(), '234'); assert.equal(r.headers.get('content-range'), 'bytes 2-4/10');
+  assert.equal((await get('web/my%20clip%20%231.mp4', { range: 'bytes=50-' })).status, 416);
+  assert.match((await get('web/p.html')).headers.get('content-security-policy'), /^sandbox allow-scripts; connect-src https:/);
+  for (const u of ['web/..%2F..%2Fsecret.txt', 'web/..%5C..%5Csecret.txt', 'web/.transcripts/x', 'web/', 'web/none.txt']) assert.equal((await get(u)).status, 404, u);
+});

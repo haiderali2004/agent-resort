@@ -7,6 +7,7 @@ const path = require('path');
 const { randomUUID } = require('crypto');
 const { PROVIDERS } = require('./providers');
 const { isInside } = require('./inside');
+const { FileBins } = require('./file-bins');
 const { writeLog, addToIndex } = require('./log-keeper');
 const { MAX_CUSTOM, PRESETS, cleanDef, toAgent } = require('./custom');
 
@@ -68,6 +69,7 @@ class Engine extends EventEmitter {
     this.waiters = new Map(); // task id -> called when that task ends
     this.stations = {};
     this.pickups = []; // the last few logs collected, so the window can fly a drone for each
+    this.deliveries = []; // the last few tasks that made files, so the window can fly a pigeon for each
     this.collectEvery = 8000;
     this.settings = { mode: 'practice', maxParallel: 2, model: '' };
     this.tasks = [];
@@ -84,6 +86,25 @@ class Engine extends EventEmitter {
     this.agents = [...agents, ...this.custom.map(toAgent)].map((a) => ({ ...a, name: this.names[a.id] || a.name }));
     for (const a of this.active()) a.brain = this._validBrain(a, this.brains[a.id]) || (PROVIDERS[a.brain] ? { provider: a.brain, model: PROVIDERS[a.brain].defaultModel } : { provider: 'claude' });
     for (const a of this.active()) fs.mkdirSync(this.cwd(a.id), { recursive: true });
+    this.bins = new FileBins({ file: path.join(path.dirname(dataFile), 'files.json'), workspace });
+    this._findOldFiles();
+  }
+
+  /** Files from before the bins existed, or from a run that was cut off. Quietly, with no pigeons. */
+  _findOldFiles() {
+    let dirs = []; try { dirs = fs.readdirSync(this.workspace, { withFileTypes: true }).filter((d) => d.isDirectory() && /^[a-z0-9-]+$/.test(d.name)); } catch { return; }
+    for (const { name: id } of dirs) {
+      const title = id.replace(/-[0-9a-f]{4}$/, '').replace(/-/g, ' '); // an agent that was removed
+      const agent = this.agents.find((a) => a.id === id) || { id, name: title[0].toUpperCase() + title.slice(1) };
+      const files = changedFiles(this.cwd(id), 0, Infinity).filter((f) => this._made(agent, f) && !/^from-[a-z0-9-]+[\\/]/.test(f)); // from-... holds copies of another agent's files
+      try { this.bins.record(agent, files, { onlyNew: true }); } catch (e) { this.emit('collect-error', e); }
+    }
+  }
+
+  /** False for the files the app itself writes into an agent's folder. */
+  _made(agent, f) {
+    const keeper = agent.keeper || (agent.id.startsWith('log-keeper-') && !this.agents.includes(agent)), reader = agent.readAll || !this.agents.includes(agent);
+    return !(reader && f === 'recent-work.md') && !(keeper && (f === 'index.md' || f.startsWith('logs' + path.sep)));
   }
 
   active() { return this.agents.filter((a) => a.active); }
@@ -142,6 +163,8 @@ class Engine extends EventEmitter {
       workspace: this.workspace,
       stations: { ...this.stations },
       pickups: this.pickups,
+      bins: { counts: this.bins.counts(), rev: this.bins.rev },
+      deliveries: this.deliveries,
       approvals: [...this.approvals.values()].map(({ resolve, ...a }) => a),
     };
   }
@@ -372,6 +395,14 @@ class Engine extends EventEmitter {
     }
   }
 
+  /** Put finished files on record first, then tell the window, which sends a pigeon. */
+  _deliver(agent, files) {
+    try {
+      const got = this.bins.record(agent, files); if (!got.length) return;
+      this.deliveries = [...this.deliveries, { n: (this.deliveries.at(-1)?.n || 0) + 1, agentId: agent.id, files: got.map(({ bin, isNew }) => ({ bin, isNew })) }].slice(-60);
+    } catch (e) { this.emit('collect-error', e); }
+  }
+
   /** Save a task's log to the log keeper's folder, if there is one. Never lets a full disk or locked file break the task. */
   _collect(task, final = false, silent = false) {
     const keeper = this.agents.find((a) => a.keeper), who = this.agents.find((a) => a.id === task.agentId);
@@ -481,7 +512,9 @@ class Engine extends EventEmitter {
     if (ctrl.signal.aborted) task.status = 'stopped';
     delete task.stopRequested; delete task.delegating;
     task.endedAt = Date.now();
-    task.files = changedFiles(cwd, task.startedAt).filter((f) => !(agent.readAll && f === 'recent-work.md') && !(agent.keeper && (f === 'index.md' || f.startsWith('logs' + path.sep))) && !task.handed?.includes(f));
+    const files = changedFiles(cwd, task.startedAt, Infinity).filter((f) => this._made(agent, f) && !task.handed?.includes(f));
+    task.files = files.slice(0, 40);
+    this._deliver(agent, files);
     this.controllers.delete(task.id);
     delete this.stations[agent.id];
     this.lastPickup?.delete(task.id); this._collect(task, true);

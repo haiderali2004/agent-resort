@@ -1,6 +1,6 @@
 # Agent Resort - progress
 
-Last updated: 2026-12-27
+Last updated: 2026-12-28
 
 ## Built
 - Electron desktop app with a 3D island (Three.js), four characters, five work places and a pool
@@ -19,6 +19,7 @@ Last updated: 2026-12-27
 - v0.3.2: Z.ai as a second free service, now Leo's default. Services live in `src/main/providers.js`
 - v0.4: add, edit and remove agents in the app (`src/main/custom.js`), six ready-made ones, room for 12
 - v0.4.1: five more ready-made agents: client finder, listing writer, clip planner, PC deal checker, exam maker
+- v0.8: file bins (`file-bins.js`, `file-kinds.js`, record in `files.json`), previews over `resort-file://` (`file-scheme.js`), panel (`renderer/files.js`), bins and pigeons (`renderer/delivery.js`)
 - v0.7: Video editor (`video.js` runs FFmpeg, `speech.js` gets words from Cloudflare Whisper), captions that follow the voice
 - v0.7: Word and PDF files for every agent (`documents.js`, `pdf.js`), Attach button. The app's own agent tools live in `agent-tools.js`
 - v0.6.1: fixed: a continued conversation kept its first instructions, so the Instructor missed agents added later and edited notes were ignored (`briefMark`)
@@ -30,7 +31,7 @@ Last updated: 2026-12-27
 
 ## Tested
 - v0.3 packaged app on Linux: a full task through the real Claude Code program, update check, damaged and good downloads
-- `npm test`: 32 tests. Eight of them drive the real Claude Code program against a fake local API
+- `npm test`: 34 tests. Eight of them drive the real Claude Code program against a fake local API
 - The full app in Practice mode on Linux, checked with screenshots
 - The owner started v0.1 on Windows 10 with Node 26, and confirmed v0.3.2 works
 
@@ -50,6 +51,9 @@ Last updated: 2026-12-27
 6. Next, in this order: 3D modeller (coded shapes), auto-poster (platform approvals), video maker (paid)
 
 ## Decisions
+- The file record is the truth and pigeons are only animation: bin numbers wait for the bird, the panel does not
+- Previewed web pages run boxed in: their scripts cannot reach the app or read files
+- Copies handed between agents (`from-...` folders) stay out of the bins, so a file shows once
 - Updates use electron-updater with public GitHub Releases. A private repo would need a secret inside the app
 - Claude Code is not inside the installer: its license does not allow handing it out. The app finds the installed copy
 - Brand details live in standing notes on the PC, never in this repo
@@ -68,6 +72,7 @@ Last updated: 2026-12-27
 - Work cut off by closing the app is never restarted by itself, because that would spend usage silently
 
 ## Known gaps
+- Bins: Word, Excel and PowerPoint files open in their own program, with no preview. A deleted file stays listed as "File not found"
 - Video editor: no links, joining, music or face tracking; clips up to 1 hour
 - PDF and Word files hold no pictures
 - Room for 24 agents, and 4 at one place

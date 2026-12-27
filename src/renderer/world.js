@@ -1,6 +1,7 @@
 // The island. Knows places, paths and characters; knows nothing about tasks.
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { Delivery, nearBins } from './delivery.js';
 
 const RING = 11.5, DESK_R = 17.2, SIDE = 3.9, SLOTS = [-0.8, 0.8, -2.4, 2.4];
 const CORNER = new THREE.Vector3(14.4, 0, 14.2), CORNER_FACE = -0.3; // the log keeper's spot, facing the camera and the island
@@ -24,16 +25,16 @@ const mat = (color, o = {}) => {
   if (!mats.has(k)) mats.set(k, new THREE.MeshStandardMaterial({ color, roughness: 0.85, flatShading: true, ...o }));
   return mats.get(k);
 };
-const mesh = (geo, color, x = 0, y = 0, z = 0, o) => {
+export const mesh = (geo, color, x = 0, y = 0, z = 0, o) => {
   const m = new THREE.Mesh(geo, mat(color, o)); m.position.set(x, y, z); m.castShadow = m.receiveShadow = true; return m;
 };
-const box = (w, h, d, c, x, y, z) => mesh(new THREE.BoxGeometry(w, h, d), c, x, y, z);
-const cyl = (r1, r2, h, c, x, y, z, s = 10) => mesh(new THREE.CylinderGeometry(r1, r2, h, s), c, x, y, z);
-const group = (...kids) => { const g = new THREE.Group(); g.add(...kids); return g; };
+export const box = (w, h, d, c, x, y, z) => mesh(new THREE.BoxGeometry(w, h, d), c, x, y, z);
+export const cyl = (r1, r2, h, c, x, y, z, s = 10) => mesh(new THREE.CylinderGeometry(r1, r2, h, s), c, x, y, z);
+export const group = (...kids) => { const g = new THREE.Group(); g.add(...kids); return g; };
 let seed = 7; const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
 const polar = (a, r, y = 0) => new THREE.Vector3(Math.cos(a) * r, y, Math.sin(a) * r);
 /** A point `r` out along a place's direction and `t` sideways. */
-const spot = (a, r, t = 0) => new THREE.Vector3(Math.cos(a) * r - Math.sin(a) * t, 0, Math.sin(a) * r + Math.cos(a) * t);
+export const spot = (a, r, t = 0) => new THREE.Vector3(Math.cos(a) * r - Math.sin(a) * t, 0, Math.sin(a) * r + Math.cos(a) * t);
 const faceCentre = (a) => Math.atan2(-Math.cos(a), -Math.sin(a));
 
 function palm(h = 4) {
@@ -145,6 +146,7 @@ export class World {
     this.anim = []; this._island(); this.time = 0;
     this.people = new Map();
     agents.forEach((a) => this.add(a));
+    this.delivery = new Delivery(this);
     this.ray = new THREE.Raycaster();
     this.resize();
   }
@@ -212,9 +214,9 @@ export class World {
     const used = Object.values(PLACES).map((p) => p.angle);
     const clear = (a, gap) => used.every((u) => Math.abs(Math.atan2(Math.sin(a - u), Math.cos(a - u))) > gap);
     const palms = [];
-    for (let i = 0; i < 34; i++) { const a = deg(i * 10.6 + rnd() * 4), r = i % 3 ? 22.8 + rnd() * 2.6 : 15.5 + rnd() * 3; if (!clear(a, r > 22 ? 0.23 : 0.36)) continue; if (Math.sin(a) > 0.2 && r < 22) continue; if (Math.sin(a) > 0.55 && (r < 22 || Math.abs(Math.cos(a)) < 0.75)) continue; const p = palm(3.4 + rnd() * 1.9); p.position.copy(polar(a, r)); if (p.position.distanceTo(CORNER) < 6) continue; s.add(p); palms.push(p); }
+    for (let i = 0; i < 34; i++) { const a = deg(i * 10.6 + rnd() * 4), r = i % 3 ? 22.8 + rnd() * 2.6 : 15.5 + rnd() * 3; if (!clear(a, r > 22 ? 0.23 : 0.36)) continue; if (Math.sin(a) > 0.2 && r < 22) continue; if (Math.sin(a) > 0.55 && (r < 22 || Math.abs(Math.cos(a)) < 0.75)) continue; const p = palm(3.4 + rnd() * 1.9); p.position.copy(polar(a, r)); if (p.position.distanceTo(CORNER) < 6 || nearBins(p.position)) continue; s.add(p); palms.push(p); }
     this.anim.push((t) => palms.forEach((p, i) => { p.userData.top.rotation.z = Math.sin(t * 0.9 + i) * 0.05; }));
-    for (let i = 0; i < 46; i++) { const a = rnd() * 6.283, r = 14 + rnd() * 9; if ((Math.sin(a) > 0.3 && r < 19) || polar(a, r).distanceTo(CORNER) < 4.6) continue; if (!clear(a, 0.3)) continue; const b = mesh(new THREE.IcosahedronGeometry(0.35 + rnd() * 0.4), ['#5fb866', '#4aa65a', '#74c776'][i % 3]); b.position.copy(polar(a, r, 0.2)); s.add(b); if (i % 2) { const f = mesh(new THREE.IcosahedronGeometry(0.13), ['#ff7a9a', '#fff', '#ffd34d'][i % 3]); f.position.copy(polar(a + 0.02, r - 0.35, 0.65)); s.add(f); } }
+    for (let i = 0; i < 46; i++) { const a = rnd() * 6.283, r = 14 + rnd() * 9; if ((Math.sin(a) > 0.3 && r < 19) || polar(a, r).distanceTo(CORNER) < 4.6) continue; if (!clear(a, 0.3)) continue; const b = mesh(new THREE.IcosahedronGeometry(0.35 + rnd() * 0.4), ['#5fb866', '#4aa65a', '#74c776'][i % 3]); b.position.copy(polar(a, r, 0.2)); if (nearBins(b.position)) continue; s.add(b); if (i % 2) { const f = mesh(new THREE.IcosahedronGeometry(0.13), ['#ff7a9a', '#fff', '#ffd34d'][i % 3]); f.position.copy(polar(a + 0.02, r - 0.35, 0.65)); s.add(f); } }
     // Dock and boat at the front of the island.
     const da = deg(74), dock = new THREE.Group();
     for (let i = 0; i < 9; i++) dock.add(box(2, 0.12, 0.62, i % 2 ? '#c99660' : '#b98659', 0, 0, i * 0.7)); for (const x of [-0.95, 0.95]) for (const z of [0.4, 2.9, 5.4]) dock.add(cyl(0.11, 0.11, 1.8, '#8c6040', x, -0.4, z, 7));
@@ -273,7 +275,7 @@ export class World {
     this.time += dt; const t = this.time;
     for (const f of this.anim) f(t);
     for (const p of this.people.values()) this._person(p, dt, t);
-    this._fly(dt, t);
+    this._fly(dt, t); this.delivery.step(dt, t);
     if (this.follow) {
       const p = this.people.get(this.follow), k = 1 - Math.exp(-dt * 3.2);
       this.tmp ??= new THREE.Vector3(); const goal = this.tmp.copy(p.m.root.position).setY(1.2);
@@ -388,10 +390,13 @@ export class World {
 
   select(id, follow) { for (const p of this.people.values()) p.m.ring.visible = p.id === id; if (follow && id) { this.follow = id; this.returning = false; } }
   overview() { this.follow = null; this.returning = true; }
+  whereIs(id) { return this.people.get(id)?.m.root.position; }
+  /** What is under the pointer: { agent } or { bin }, whichever is in front. */
   pick(x, y) {
     const r = this.renderer.domElement.getBoundingClientRect();
     this.ray.setFromCamera(new THREE.Vector2(((x - r.left) / r.width) * 2 - 1, -((y - r.top) / r.height) * 2 + 1), this.camera);
-    return this.ray.intersectObjects([...this.people.values()].map((p) => p.m.hit), false)[0]?.object.userData.agentId;
+    const who = this.ray.intersectObjects([...this.people.values()].map((p) => p.m.hit), false)[0], bin = this.delivery.pick(this.ray);
+    return bin && !(who?.distance < bin.distance) ? { bin: bin.object.userData.binId } : { agent: who?.object.userData.agentId };
   }
   /** Where a point over someone's head (or a sign) lands on screen. */
   project(v) { const r = this.renderer.domElement, q = v.clone().project(this.camera); return { x: ((q.x + 1) / 2) * r.clientWidth, y: ((1 - q.y) / 2) * r.clientHeight, on: q.z < 1 && Math.abs(q.x) < 1.05 && Math.abs(q.y) < 1.05 }; }
