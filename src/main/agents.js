@@ -36,6 +36,11 @@ module.exports = [
 
   // Waiting list.
   { id: 'boss', job: 'Boss', covers: 'Boss that directs, CEO who answers to you', needs: 'claude', note: 'Splits a big goal into tasks for the others. Best added once five or six agents work well.' },
+  { id: 'clients', job: 'Client finder', needs: 'click', note: 'Finds local businesses with no website or a weak one, and drafts a message for each.' },
+  { id: 'listings', job: 'Product listing writer', needs: 'click', free: true, note: 'Writes titles, descriptions, FAQ and tags for digital products.' },
+  { id: 'clips', job: 'Clip planner', needs: 'click', free: true, note: 'Picks the best moments from a transcript, with hooks and captions.' },
+  { id: 'deals', job: 'PC deal checker', needs: 'click', note: 'Checks used prices and tells you to buy, bargain or skip.' },
+  { id: 'exams', job: 'Exam and quiz maker', needs: 'click', free: true, note: 'Makes papers with marks, plus an answer key with worked steps.' },
   { id: 'bugs', job: 'Bug hunter', covers: 'Bug finder, bug eliminator', needs: 'click', note: 'Finds the bug, fixes it, then runs the code to prove it.' },
   { id: 'ideas', job: 'Scout', covers: 'Ideas giver, alternative finder, trend finder', needs: 'click', note: 'Finds ideas, cheaper alternatives and rising trends on the web.' },
   { id: 'reporter', job: 'Reporter', covers: 'Reporter', needs: 'click', note: 'Reads what the others finished and writes you a one-page summary.' },

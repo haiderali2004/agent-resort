@@ -212,11 +212,11 @@ function draw(jump) { syncPeople(); drawTop(); drawCrew(); drawApprovals(); draw
 function drawList() {
   const have = new Set(active().map((a) => a.preset)), full = !state.canAdd;
   const add = (a) => el('button', { className: 'go', textContent: 'Add', disabled: full, onclick: act(async () => { const id = await window.resort.addPreset(a.id); await arrived(id); $('#list').close(); }) });
-  const groups = [['click', 'Ready-made', 'Added with one click. They run on Claude, and you can edit them afterwards.'], ['claude', 'Coming later', 'These need more building first.'], ['service', 'Need an outside service', 'You would sign up and add a key. Most charge for use.'], ['guard', 'Need safety rules first', 'They touch money, your disk or live sites.']];
+  const groups = [['click', 'Ready-made', 'Added with one click, and you can edit them afterwards.'], ['claude', 'Coming later', 'These need more building first.'], ['service', 'Need an outside service', 'You would sign up and add a key. Most charge for use.'], ['guard', 'Need safety rules first', 'They touch money, your disk or live sites.']];
   $('#list-body').replaceChildren(
     el('div', { className: 'own' }, el('p', { textContent: full ? 'The island is full. Remove an agent you added to make room.' : 'Make your own: name it, write its instructions and choose what it may do.' }), el('button', { className: 'go', textContent: 'Make your own', disabled: full, onclick: () => { $('#list').close(); openMaker(); } })),
     ...groups.filter(([k]) => state.agents.some((a) => !a.active && a.needs === k && !have.has(a.id))).flatMap(([k, title, note]) => [el('h3', { textContent: title }), el('p', { className: 'hint', textContent: note }),
-    el('ul', {}, ...state.agents.filter((a) => !a.active && a.needs === k && !have.has(a.id)).map((a) => el('li', { className: k === 'click' ? 'can' : '' }, el('b', { textContent: a.job }), el('span', { textContent: a.note }), el('small', { textContent: 'From your list: ' + a.covers }), k === 'click' ? add(a) : null)))]));
+    el('ul', {}, ...state.agents.filter((a) => !a.active && a.needs === k && !have.has(a.id)).map((a) => el('li', { className: k === 'click' ? 'can' : '' }, el('b', { textContent: a.job }), el('span', { textContent: a.note }), el('small', { textContent: [k === 'click' && (a.free ? 'Uses the free Z.ai model' : 'Uses Claude'), a.covers && `From your list: ${a.covers}`].filter(Boolean).join('. ') }), k === 'click' ? add(a) : null)))]));
 }
 
 /** Wait for the state that holds the new agent, then walk the camera over. */

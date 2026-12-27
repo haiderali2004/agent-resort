@@ -162,7 +162,7 @@ class Engine extends EventEmitter {
     if (this.custom.some((c) => c.preset === presetId)) throw new Error('That agent is already on the island.');
     const p = PRESETS[presetId], taken = (n) => this.active().some((a) => a.name.toLowerCase() === n.toLowerCase());
     let name = p.name; for (let i = 2; taken(name); i++) name = `${p.name} ${i}`;
-    return this.addAgent({ ...p, name, preset: presetId });
+    return this.addAgent({ ...p, name, preset: presetId }, p.brain);
   }
 
   /** Change an agent the user added. A task that is already running keeps its old instructions. */

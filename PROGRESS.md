@@ -18,6 +18,7 @@ Last updated: 2026-12-27
 - v0.3.2: rename agents in Settings; two agents cannot share a name
 - v0.3.2: Z.ai as a second free service, now Leo's default. Services live in `src/main/providers.js`
 - v0.4: add, edit and remove agents in the app (`src/main/custom.js`), six ready-made ones, room for 12
+- v0.4.1: five more ready-made agents: client finder, listing writer, clip planner, PC deal checker, exam maker
 
 ## Tested
 - v0.3 packaged app on Linux: a full task through the real Claude Code program, update check, damaged and good downloads
@@ -27,14 +28,14 @@ Last updated: 2026-12-27
 
 ## Not tested
 - A real OpenRouter key (tested against a fake server only)
-- The six ready-made agents on real tasks
+- The eleven ready-made agents on real tasks
 - Live mode with a real signed-in Claude account
 - On Windows: key encryption, notifications, opening files
 - Speed on a real graphics card or a weak PC
 
 ## Left to do
 1. Run Live on the owner's PC and fix what shows up
-2. Try the six ready-made agents on real work and tune their instructions
+2. Try the ready-made agents on real work and tune their instructions
 3. Boss agent that splits a goal between the others
 4. Agents passing work to each other
 5. Video editor agent (needs FFmpeg)

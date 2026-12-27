@@ -203,10 +203,11 @@ test('add, edit and remove an agent; it survives a restart and keeps its files',
   assert.equal(make(dir).e.custom.length, 0);
 });
 
-test('ready-made agents: all six work, none twice, and the island has a limit', () => {
+test('ready-made agents: all work, none twice, and the island has a limit', () => {
   const { e } = make(); const ids = agents.filter((a) => a.needs === 'click').map((a) => a.id);
-  assert.equal(ids.length, 6);
-  for (const id of ids) e.addPreset(id);
+  assert.equal(ids.length, 11);
+  for (const id of ids) { const one = make().e, a = one.agent(one.addPreset(id)); assert.equal(a.brain.provider === 'zai', !!agents.find((x) => x.id === id).free); assert.ok(a.brain.provider === 'claude' || !(a.web || a.commands)); }
+  for (const id of ids.slice(5)) e.addPreset(id);
   assert.throws(() => e.addPreset('bugs'), /already/); assert.throws(() => e.addPreset('trading'), /not ready/); assert.throws(() => e.addPreset('constructor'), /not ready/);
   const f = { job: 'x', role: 'You do something.', color: '#5fa8e0', hat: 'cap' };
   e.addAgent({ ...f, name: 'A' }); e.addAgent({ ...f, name: 'B' });
