@@ -14,8 +14,8 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version: 22
           cache: npm
@@ -35,13 +35,20 @@ jobs:
       - run: npm ci
       - run: node --test test/engine.test.js
       - run: npm run build
-      - name: Build and publish
+      - name: Build the installer
         shell: bash
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: >
-          npx electron-builder --win --x64 --publish always
+          npx electron-builder --win --x64 --publish never
           -c.publish.provider=github
           -c.publish.owner="${GITHUB_REPOSITORY%%/*}"
           -c.publish.repo="${GITHUB_REPOSITORY##*/}"
-          -c.publish.releaseType=release
+      # gh uploads to a hidden draft and shows it only when every file is there.
+      - name: Publish
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          v="$(node -p "require('./package.json').version")"
+          f="dist/Agent-Resort-Setup-$v.exe"
+          ls -l "$f" "$f.blockmap" dist/latest.yml "dist/win-unpacked/resources/app-update.yml"
+          gh release create "v$v" "$f" "$f.blockmap" dist/latest.yml --target "$GITHUB_SHA" --title "Agent Resort $v" --notes "Open Agent-Resort-Setup-$v.exe to install, or use Check for updates in the app."
