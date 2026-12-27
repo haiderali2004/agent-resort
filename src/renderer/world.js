@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 
 const RING = 11.5, DESK_R = 17.2, SIDE = 3.9, SLOTS = [-0.8, 0.8, -2.4, 2.4];
+const CORNER = new THREE.Vector3(14.4, 0, 14.2), CORNER_FACE = -0.3; // the log keeper's spot, facing the camera and the island
 const deg = (d) => (d * Math.PI) / 180;
 export const PLACES = {
   library:  { angle: deg(192), title: 'Library' },
@@ -105,6 +106,8 @@ function character(a) {
   if (a.hat === 'hardhat') head.add(mesh(new THREE.SphereGeometry(0.44, 18, 10, 0, 7, 0, 1.45), '#ffd34d', 0, 0.09, 0, soft), cyl(0.52, 0.52, 0.05, '#ffd34d', 0, 0.14, 0.05, 18));
   if (a.hat === 'beret') { const b = mesh(new THREE.SphereGeometry(0.44, 18, 10), '#d63f5e', 0.08, 0.32, -0.03, soft); b.scale.y = 0.36; b.rotation.z = -0.25; head.add(b, cyl(0.025, 0.025, 0.14, '#d63f5e', 0.12, 0.5, -0.03, 6)); }
   if (a.hat === 'cap') { const brim = box(0.46, 0.04, 0.34, '#4b3aa8', 0, 0.17, 0.46); head.add(mesh(new THREE.SphereGeometry(0.43, 18, 10, 0, 7, 0, 1.45), '#5f4cc4', 0, 0.09, 0, soft), brim); }
+  if (a.hat === 'crown') { head.add(cyl(0.34, 0.31, 0.16, '#ffc93c', 0, 0.36, 0, 16)); for (let i = 0; i < 7; i++) { const w = (i / 7) * Math.PI * 2; head.add(mesh(new THREE.ConeGeometry(0.08, 0.2, 5), '#ffc93c', Math.cos(w) * 0.3, 0.52, Math.sin(w) * 0.3)); } head.add(mesh(new THREE.SphereGeometry(0.05, 8, 6), '#e4577b', 0, 0.37, 0.33)); }
+  if (a.hat === 'headset') { const band = mesh(new THREE.TorusGeometry(0.42, 0.045, 8, 20, Math.PI), '#26343c', 0, 0.02, 0, soft); head.add(band); for (const x of [-0.41, 0.41]) { const ear = cyl(0.14, 0.14, 0.1, '#26343c', x, 0, 0, 14); ear.rotation.z = Math.PI / 2; head.add(ear); } const mic = cyl(0.02, 0.02, 0.26, '#26343c', 0.32, -0.13, 0.2, 6); mic.rotation.x = 1.2; head.add(mic); }
   if (a.hat === 'explorer') head.add(cyl(0.64, 0.64, 0.05, '#e9d2a4', 0, 0.18, 0, 20), mesh(new THREE.SphereGeometry(0.4, 18, 10, 0, 7, 0, 1.5), '#e9d2a4', 0, 0.18, 0, soft), cyl(0.405, 0.405, 0.08, '#2f7f86', 0, 0.24, 0, 20));
   const limb = (x, y, len, r, c, end) => { const p = new THREE.Group(); p.position.set(x, y, 0); p.add(mesh(new THREE.CapsuleGeometry(r, len, 4, 8), c, 0, -len / 2, 0, soft), end); return p; };
   const hand = () => mesh(new THREE.SphereGeometry(0.105, 10, 8), skin, 0, -0.5, 0, soft);
@@ -150,21 +153,23 @@ export class World {
   add(a) {
     const old = this.people.get(a.id), m = character(a);
     m.root.scale.setScalar(1.22);
-    let p = old;
+    let p = old; const fixed = a.lead ? 'duck' : a.keeper ? 'corner' : null;
     if (old) { m.root.position.copy(old.m.root.position); m.root.rotation.copy(old.m.root.rotation); m.ring.visible = old.m.ring.visible; this._drop(old); }
     else {
       const used = new Set([...this.people.values()].map((x) => x.seat));
-      const seat = Math.max(0, SEATS.findIndex((_, i) => !used.has(i))), sit = SEATS[seat];
+      const seat = fixed ? -1 : Math.max(0, SEATS.findIndex((_, i) => !used.has(i))), sit = SEATS[seat] || { a: 0, r: 0, turn: 0 };
       this.count = (this.count || 0) + 1;
-      p = { id: a.id, i: this.count, seat, sit, slot: 0, place: 'pool', target: 'pool', path: [], visited: [], dwell: 0, phase: this.count * 1.7, blink: 1 + this.count };
+      p = { id: a.id, fixed, i: this.count, seat, sit, slot: 0, place: 'pool', target: 'pool', path: [], visited: [], dwell: 0, phase: this.count * 1.7, blink: 1 + this.count };
       m.root.position.copy(polar(sit.a, sit.r)); m.root.rotation.y = faceCentre(sit.a) + sit.turn;
       this.people.set(a.id, p);
     }
-    p.m = m; p.look = a.color + a.hat; p.chair = this._lounger(p.sit, a.color);
+    p.m = m; p.look = a.color + a.hat; p.chair = fixed === 'corner' ? this._office(a.color) : fixed ? [] : this._lounger(p.sit, a.color);
+    if (fixed === 'corner') { m.root.position.copy(CORNER); m.root.rotation.y = CORNER_FACE; }
     this.scene.add(m.root);
   }
   remove(id) { const p = this.people.get(id); if (!p) return; this._drop(p); this.people.delete(id); if (this.follow === id) this.overview(); }
   _drop(p) {
+    if (p.fixed === 'corner') this.drones = [];
     for (const o of [p.m.root, ...p.chair]) { this.scene.remove(o); o.traverse((n) => n.geometry?.dispose()); }
     p.m.hit.material.dispose(); p.m.ring.material.dispose();
   }
@@ -184,7 +189,12 @@ export class World {
     const pool = new THREE.Mesh(new THREE.CircleGeometry(5.5, 48), new THREE.MeshStandardMaterial({ color: '#2fc4d6', roughness: 0.15, metalness: 0.1 })); pool.rotation.x = -Math.PI / 2; pool.position.y = 0.08; pool.receiveShadow = true; s.add(pool);
     const ripples = [0, 1, 2].map((i) => { const r = new THREE.Mesh(new THREE.RingGeometry(0.95, 1, 40), new THREE.MeshBasicMaterial({ color: '#fff', transparent: true })); r.rotation.x = -Math.PI / 2; r.position.set(1, 0.1, -0.6); s.add(r); return r; });
     const duck = group(mesh(new THREE.TorusGeometry(0.62, 0.26, 10, 18), '#ffd34d', 0, 0, 0, { flatShading: false }), mesh(new THREE.SphereGeometry(0.3, 12, 10), '#ffd34d', 0.66, 0, 0.55, { flatShading: false }), mesh(new THREE.ConeGeometry(0.1, 0.24, 6), '#ff7a59', 0.98, 0, 0.55)); duck.rotation.x = -Math.PI / 2; const duckG = group(duck); duckG.position.y = 0.25; s.add(duckG);
-    this.anim.push((t) => { ripples.forEach((r, i) => { const k = (t * 0.22 + i / 3) % 1; r.scale.setScalar(0.4 + k * 3.6); r.material.opacity = (1 - k) * 0.55; }); duckG.position.set(Math.cos(t * 0.13) * 3, 0.25 + Math.sin(t * 1.6) * 0.04, Math.sin(t * 0.13) * 3); duckG.rotation.y = -t * 0.13; });
+    this.anim.push((t) => { ripples.forEach((r, i) => { const k = (t * 0.22 + i / 3) % 1; r.scale.setScalar(0.4 + k * 3.6); r.material.opacity = (1 - k) * 0.55; }); 
+      // With a rider the duck grows, stays nearer the middle and keeps its beak toward the camera.
+      const rider = [...this.people.values()].find((p) => p.fixed === 'duck'), r = rider ? 1.9 : 3, face = Math.sin(t * 0.21) * 0.45;
+      duckG.scale.setScalar(rider ? 2.1 : 1); duckG.position.set(Math.cos(t * 0.13) * r, (rider ? 0.42 : 0.25) + Math.sin(t * 1.6) * (rider ? 0.07 : 0.04), Math.sin(t * 0.13) * r);
+      duckG.rotation.y = rider ? face - Math.PI / 2 : -t * 0.13; duckG.rotation.z = Math.sin(t * 1.3) * 0.04;
+      if (rider) { rider.m.root.position.copy(duckG.position); rider.m.root.rotation.y = face; } });
 
     this.signs = [];
     for (const [id, p] of Object.entries(PLACES)) {
@@ -202,9 +212,9 @@ export class World {
     const used = Object.values(PLACES).map((p) => p.angle);
     const clear = (a, gap) => used.every((u) => Math.abs(Math.atan2(Math.sin(a - u), Math.cos(a - u))) > gap);
     const palms = [];
-    for (let i = 0; i < 34; i++) { const a = deg(i * 10.6 + rnd() * 4), r = i % 3 ? 22.8 + rnd() * 2.6 : 15.5 + rnd() * 3; if (!clear(a, r > 22 ? 0.23 : 0.36)) continue; if (Math.sin(a) > 0.2 && r < 22) continue; if (Math.sin(a) > 0.55 && (r < 22 || Math.abs(Math.cos(a)) < 0.75)) continue; const p = palm(3.4 + rnd() * 1.9); p.position.copy(polar(a, r)); s.add(p); palms.push(p); }
+    for (let i = 0; i < 34; i++) { const a = deg(i * 10.6 + rnd() * 4), r = i % 3 ? 22.8 + rnd() * 2.6 : 15.5 + rnd() * 3; if (!clear(a, r > 22 ? 0.23 : 0.36)) continue; if (Math.sin(a) > 0.2 && r < 22) continue; if (Math.sin(a) > 0.55 && (r < 22 || Math.abs(Math.cos(a)) < 0.75)) continue; const p = palm(3.4 + rnd() * 1.9); p.position.copy(polar(a, r)); if (p.position.distanceTo(CORNER) < 6) continue; s.add(p); palms.push(p); }
     this.anim.push((t) => palms.forEach((p, i) => { p.userData.top.rotation.z = Math.sin(t * 0.9 + i) * 0.05; }));
-    for (let i = 0; i < 46; i++) { const a = rnd() * 6.283, r = 14 + rnd() * 9; if (Math.sin(a) > 0.3 && r < 19) continue; if (!clear(a, 0.3)) continue; const b = mesh(new THREE.IcosahedronGeometry(0.35 + rnd() * 0.4), ['#5fb866', '#4aa65a', '#74c776'][i % 3]); b.position.copy(polar(a, r, 0.2)); s.add(b); if (i % 2) { const f = mesh(new THREE.IcosahedronGeometry(0.13), ['#ff7a9a', '#fff', '#ffd34d'][i % 3]); f.position.copy(polar(a + 0.02, r - 0.35, 0.65)); s.add(f); } }
+    for (let i = 0; i < 46; i++) { const a = rnd() * 6.283, r = 14 + rnd() * 9; if ((Math.sin(a) > 0.3 && r < 19) || polar(a, r).distanceTo(CORNER) < 4.6) continue; if (!clear(a, 0.3)) continue; const b = mesh(new THREE.IcosahedronGeometry(0.35 + rnd() * 0.4), ['#5fb866', '#4aa65a', '#74c776'][i % 3]); b.position.copy(polar(a, r, 0.2)); s.add(b); if (i % 2) { const f = mesh(new THREE.IcosahedronGeometry(0.13), ['#ff7a9a', '#fff', '#ffd34d'][i % 3]); f.position.copy(polar(a + 0.02, r - 0.35, 0.65)); s.add(f); } }
     // Dock and boat at the front of the island.
     const da = deg(74), dock = new THREE.Group();
     for (let i = 0; i < 9; i++) dock.add(box(2, 0.12, 0.62, i % 2 ? '#c99660' : '#b98659', 0, 0, i * 0.7)); for (const x of [-0.95, 0.95]) for (const z of [0.4, 2.9, 5.4]) dock.add(cyl(0.11, 0.11, 1.8, '#8c6040', x, -0.4, z, 7));
@@ -242,7 +252,7 @@ export class World {
   }
 
   /** Send someone to a place. Safe to call every update, also mid-walk. */
-  go(id, place) { const p = this.people.get(id); if (p && (place === 'pool' || PLACES[place])) p.target = place; }
+  go(id, place) { const f = this.people.get(id); if (f?.fixed) { f.mood = place; return; } const p = this.people.get(id); if (p && (place === 'pool' || PLACES[place])) p.target = place; }
 
   _replan(p) {
     if (p.target === p.heading) return;
@@ -253,7 +263,7 @@ export class World {
     else if (p.path[0].k === 'in') out = p.visited.slice().reverse().map((w) => ({ ...w, k: 'out' }));
     else out = [];
     // Take a bench spot nobody else is using or walking to.
-    const taken = new Set([...this.people.values()].filter((q) => q !== p && (q.heading || q.place) === p.target).map((q) => q.slot));
+    const taken = new Set([...this.people.values()].filter((q) => q !== p && !q.fixed && (q.heading || q.place) === p.target).map((q) => q.slot));
     p.slot = Math.max(0, SLOTS.findIndex((_, i) => !taken.has(i)));
     const start = out.length ? out[out.length - 1].v : p.m.root.position, into = this._inPath(p, p.target);
     p.path = [...out, ...this._ringTo(start, into[0].v), ...into]; p.visited = []; p.heading = p.target;
@@ -263,6 +273,7 @@ export class World {
     this.time += dt; const t = this.time;
     for (const f of this.anim) f(t);
     for (const p of this.people.values()) this._person(p, dt, t);
+    this._fly(dt, t);
     if (this.follow) {
       const p = this.people.get(this.follow), k = 1 - Math.exp(-dt * 3.2);
       this.tmp ??= new THREE.Vector3(); const goal = this.tmp.copy(p.m.root.position).setY(1.2);
@@ -277,14 +288,71 @@ export class World {
 
   /** Stand between the pool and the character so buildings never hide their face. */
   _viewFrom(p) {
+    if (p.fixed) return new THREE.Vector3(p.fixed === 'corner' ? -1.5 : 0, 5.2, p.fixed === 'corner' ? 12 : 11);
     const a = p.path.length ? null : p.place === 'pool' ? p.sit.a : PLACES[p.place].angle;
     const v = a === null ? new THREE.Vector3(0, 0, 1) : new THREE.Vector3(-Math.cos(a), 0, -Math.sin(a) + 0.5).normalize();
     if (a !== null && p.place === 'pool' && p.sit.turn) v.set(Math.cos(a), 0, Math.sin(a)); // lawn chairs face the sea
     return v.multiplyScalar(11).setY(4.6);
   }
 
+  /** The two who never leave their seat: the instructor on the duck and the log keeper in his corner. */
+  _seated(p, dt, t) {
+    const { m } = p, s = t + p.phase, mood = p.mood || 'pool', busy = mood !== 'pool';
+    const q = { y: -0.12, aL: -0.5, aR: -0.5, aLz: -0.5, aRz: 0.5, l: -1.35, hx: 0, hy: Math.sin(s * 0.5) * 0.35 };
+    if (p.fixed === 'corner') { q.y = 0.12; q.l = -1.45; q.aL = q.aR = -1.05; q.aLz = 0.22; q.aRz = -0.22; q.hx = 0.12; if (busy || this.drones?.some((d) => d.job)) { q.aL += Math.sin(s * 10) * 0.14; q.aR -= Math.sin(s * 10) * 0.14; } }
+    else if (busy) { q.aR = -2.1 + Math.sin(s * 3.2) * 0.6; q.aL = -1.5 + Math.cos(s * 3.2) * 0.5; q.aRz = 0.35; q.aLz = -0.35; } // conducting
+    if (mood === 'desk') { q.aR = -2.9; q.aRz = 0.35 + Math.sin(s * 9) * 0.4; }
+    const k = Math.min(1, dt * 12), e = (o, key, v) => { o[key] += (v - o[key]) * k; };
+    e(m.body.position, 'y', q.y); e(m.armL.rotation, 'x', q.aL); e(m.armR.rotation, 'x', q.aR); e(m.armL.rotation, 'z', q.aLz); e(m.armR.rotation, 'z', q.aRz);
+    e(m.legL.rotation, 'x', q.l); e(m.legR.rotation, 'x', q.l); e(m.legL.rotation, 'z', p.fixed === 'duck' ? -0.45 : -0.08); e(m.legR.rotation, 'z', p.fixed === 'duck' ? 0.45 : 0.08); e(m.head.rotation, 'x', q.hx); e(m.head.rotation, 'y', q.hy);
+    m.hammer.visible = m.book.visible = false;
+    p.blink -= dt; if (p.blink < 0) p.blink = 3.4; m.eyes.scale.y = p.blink < 0.12 ? 0.1 : 1;
+  }
+
+  /** The log keeper's corner: armchair, desk with screens, shelves of logs and three drones. */
+  _office(colour) {
+    const dark = '#33454f', g = group(cyl(3.6, 3.8, 0.16, '#e9d2a4', 0, 0.08, 0.3, 28),
+      box(1.5, 0.5, 1.2, colour, 0, 0.42, -0.05), box(1.5, 1.7, 0.3, colour, 0, 1.15, -0.75), box(0.26, 0.4, 1.2, dark, -0.82, 0.85, -0.05), box(0.26, 0.4, 1.2, dark, 0.82, 0.85, -0.05),
+      box(2.6, 0.12, 0.7, '#f7f2e6', 0, 0.86, 1.55), box(0.12, 0.85, 0.6, dark, -1.15, 0.43, 1.55), box(0.12, 0.85, 0.6, dark, 1.15, 0.43, 1.55));
+    // Low screens tilted at him, so his face stays in view.
+    for (const x of [-0.8, 0.8]) { const scr = mesh(new THREE.BoxGeometry(0.75, 0.42, 0.06), '#12343b', x, 1.12, 1.7, { emissive: '#39d0a0', emissiveIntensity: 0.5 }); scr.rotation.set(0.35, x > 0 ? 0.35 : -0.35, 0); g.add(scr); }
+    for (const y of [0.35, 1.05, 1.75]) { g.add(box(1.5, 0.08, 0.6, '#a9784f', -2.4, y, -1.3)); for (let i = 0; i < 4; i++) g.add(box(0.26, 0.42, 0.4, ['#ff7a59', '#f5b82e', '#5fa8e0', '#fff'][(i + Math.round(y)) % 4], -2.9 + i * 0.34, y + 0.26, -1.3)); }
+    g.add(cyl(0.05, 0.07, 3.4, dark, 2.4, 1.7, -1.3, 6)); const dish = mesh(new THREE.SphereGeometry(0.6, 14, 8, 0, 7, 0, 1.1), '#fff', 2.4, 3.5, -1.3, { side: THREE.DoubleSide }); dish.rotation.x = 2.4; g.add(dish);
+    g.position.copy(CORNER); g.rotation.y = CORNER_FACE; this.scene.add(g);
+    this.drones = [0, 1, 2].map((i) => {
+      const rotors = [], d = group(mesh(new THREE.SphereGeometry(0.3, 14, 10), '#f4f7f8', 0, 0, 0, { flatShading: false }), mesh(new THREE.SphereGeometry(0.11, 10, 8), '#12343b', 0, -0.02, 0.25, { emissive: '#39d0ff', emissiveIntensity: 1 }));
+      for (const [x, z] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) { const arm = box(0.42, 0.05, 0.07, dark, x * 0.26, 0.04, z * 0.26); arm.rotation.y = -x * z * Math.PI / 4; const r = box(0.5, 0.02, 0.06, colour, x * 0.42, 0.12, z * 0.42); rotors.push(r); d.add(arm, r); }
+      const paper = mesh(new THREE.BoxGeometry(0.42, 0.52, 0.05), '#fffbe8', 0, -0.52, 0, { emissive: '#ffd34d', emissiveIntensity: 0.55 }); paper.visible = false; d.add(paper);
+      const pad = CORNER.clone().add(new THREE.Vector3([-2.7, 2.9, 1.9][i], [2.6, 2.3, 3.4][i], [0.9, 0.6, -0.6][i])); d.position.copy(pad); d.scale.setScalar(1.25); this.scene.add(d);
+      return { d, rotors, paper, pad, job: null, i };
+    });
+    return [g, ...this.drones.map((x) => x.d)];
+  }
+
+  /** Send a drone to someone and back with their log. */
+  fetch(id) { if (!this.drones?.length || !this.people.has(id)) return; this.orders ??= []; if (this.orders.length < 8) this.orders.push(id); }
+
+  _fly(dt, t) {
+    const v = (this.v3 ??= new THREE.Vector3());
+    for (const o of this.drones || []) {
+      for (const r of o.rotors) r.rotation.y += dt * 38;
+      if (!o.job && this.orders?.length) o.job = { id: this.orders.shift(), leg: 'out', wait: 0 };
+      const j = o.job, who = j && this.people.get(j.id);
+      if (j?.leg === 'out' && !who) j.leg = 'back';
+      v.copy(o.pad).y += Math.sin(t * 2 + o.i * 2) * 0.12;
+      if (j?.leg === 'out') v.copy(who.m.root.position).add(new THREE.Vector3(0.9, 3.1, 0.5));
+      const flat = Math.hypot(v.x - o.d.position.x, v.z - o.d.position.z), far = o.d.position.distanceTo(v);
+      if (flat > 3) v.y = Math.max(v.y, 6.4 + o.i * 0.5); // cruise above roofs and umbrellas
+      const step = Math.min(1, (dt * (j ? 10 : 3)) / Math.max(0.001, o.d.position.distanceTo(v)));
+      if (flat > 0.3) { let turn = Math.atan2(v.x - o.d.position.x, v.z - o.d.position.z) - o.d.rotation.y; turn = Math.atan2(Math.sin(turn), Math.cos(turn)); o.d.rotation.y += turn * Math.min(1, dt * 6); }
+      o.d.position.lerp(v, step); o.d.rotation.x += ((flat > 1 ? 0.28 : 0) - o.d.rotation.x) * Math.min(1, dt * 5);
+      if (j && far < 0.35) { j.wait += dt; if (j.wait > 0.7) { if (j.leg === 'out') { j.leg = 'back'; j.wait = 0; o.paper.visible = true; } else { o.paper.visible = false; o.job = null; } } }
+    }
+  }
+
   _person(p, dt, t) {
     const { m } = p, pos = m.root.position;
+    if (p.fixed) { this._seated(p, dt, t); return; }
     p.dwell -= dt;
     if (p.path.length || p.dwell <= 0) this._replan(p);
     let walking = p.path.length > 0, face = null;
@@ -327,7 +395,7 @@ export class World {
   }
   /** Where a point over someone's head (or a sign) lands on screen. */
   project(v) { const r = this.renderer.domElement, q = v.clone().project(this.camera); return { x: ((q.x + 1) / 2) * r.clientWidth, y: ((1 - q.y) / 2) * r.clientHeight, on: q.z < 1 && Math.abs(q.x) < 1.05 && Math.abs(q.y) < 1.05 }; }
-  headOf(id) { const p = this.people.get(id); return p.m.root.position.clone().setY(p.place === 'pool' && !p.path.length ? 2.4 : 3.2); }
+  headOf(id) { const p = this.people.get(id); if (p.fixed) return p.m.root.position.clone().setY(p.m.root.position.y + 3); return p.m.root.position.clone().setY(p.place === 'pool' && !p.path.length ? 2.4 : 3.2); }
   resize() { const c = this.renderer.domElement, w = c.parentElement.clientWidth, h = c.parentElement.clientHeight; if (!w || !h) return; this.renderer.setSize(w, h, false); this.camera.aspect = w / h; this.camera.fov = w / h < 1.25 ? 44 : 36; this.camera.updateProjectionMatrix(); }
   render() { this.renderer.render(this.scene, this.camera); }
 }

@@ -29,7 +29,8 @@ function doing(id) {
     if (last.status === 'done') return { kind: 'done', text: 'Finished' };
     if (last.status === 'failed') return { kind: 'failed', text: 'Hit a problem' };
   }
-  return { kind: 'idle', text: 'By the pool' };
+  const a = agentOf(id);
+  return { kind: 'idle', text: a?.lead ? 'Riding the duck' : a?.keeper ? 'Watching the logs' : 'By the pool' };
 }
 
 function select(id, follow = true) {
@@ -114,6 +115,7 @@ function duration(t) { const s = Math.max(0, Math.round(((t.endedAt || Date.now(
 function taskView(t) {
   const live = LIVE.has(t.status), meta = el('div', { className: 'meta' }, el('span', { className: 'status ' + t.status, textContent: STATUS[t.status] }));
   if (t.startedAt && t.status !== 'interrupted') { const d = el('span', { textContent: duration(t) }); if (live) d.dataset.live = t.id; meta.append(d); }
+  if (t.askedBy) meta.append(el('span', { textContent: `Asked by ${t.askedBy}` }));
   if (t.mode === 'practice') meta.append(el('span', { textContent: 'Practice' }));
   else if (t.brain && t.brain.provider !== 'claude') meta.append(el('span', { textContent: 'Free model' }));
   meta.append(live ? el('button', { textContent: t.status === 'queued' ? 'Cancel' : 'Stop', onclick: act(() => window.resort.stop(t.id)) })
@@ -209,7 +211,15 @@ function syncPeople() {
   if (!agentOf(selected)) { selected = now[0].id; $('#prompt').value = drafts[selected] || ''; world.select(selected, false); }
 }
 
-function draw(jump) { syncPeople(); drawTop(); drawCrew(); drawApprovals(); drawWho(); drawFeed(jump); for (const a of active()) world.go(a.id, state.stations[a.id]?.station || 'pool'); }
+function draw(jump) { syncPeople(); drawTop(); drawCrew(); drawApprovals(); drawWho(); drawFeed(jump); for (const a of active()) world.go(a.id, state.stations[a.id]?.station || 'pool'); flyDrones(); }
+
+let lastPickup = null;
+/** One flight for each log the app really saved since the last look. */
+function flyDrones() {
+  const newest = state.pickups.at(-1)?.n || 0;
+  if (lastPickup !== null) for (const p of state.pickups) if (p.n > lastPickup) world.fetch(p.agentId);
+  lastPickup = newest;
+}
 
 function drawList() {
   const have = new Set(active().map((a) => a.preset)), full = !state.canAdd;

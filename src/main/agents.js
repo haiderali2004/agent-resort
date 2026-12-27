@@ -35,7 +35,8 @@ module.exports = [
   },
 
   // Waiting list.
-  { id: 'boss', job: 'Boss', covers: 'Boss that directs, CEO who answers to you', needs: 'claude', note: 'Splits a big goal into tasks for the others. Best added once five or six agents work well.' },
+  { id: 'boss', job: 'Instructor', covers: 'Boss that directs, CEO who answers to you', needs: 'click', note: 'You tell him what you want. He gives the work to the other agents and passes results between them.' },
+  { id: 'logs', job: 'Log keeper', needs: 'click', note: 'His drones collect every agent\'s log into one folder, without using any AI. Ask him what happened and when.' },
   { id: 'clients', job: 'Client finder', needs: 'click', note: 'Finds local businesses with no website or a weak one, and drafts a message for each.' },
   { id: 'listings', job: 'Product listing writer', needs: 'click', free: true, note: 'Writes titles, descriptions, FAQ and tags for digital products.' },
   { id: 'clips', job: 'Clip planner', needs: 'click', free: true, note: 'Picks the best moments from a transcript, with hooks and captions.' },

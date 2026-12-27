@@ -19,17 +19,19 @@ Last updated: 2026-12-27
 - v0.3.2: Z.ai as a second free service, now Leo's default. Services live in `src/main/providers.js`
 - v0.4: add, edit and remove agents in the app (`src/main/custom.js`), six ready-made ones, room for 12
 - v0.4.1: five more ready-made agents: client finder, listing writer, clip planner, PC deal checker, exam maker
+- v0.5: Instructor (`_handOut` in `engine.js`, `ask_agents` tool in `claude-runner.js`), rides the duck in the pool
+- v0.5: Log keeper (`log-keeper.js`) with drones; every flight matches a log that was saved
 - v0.4.2: room for 24 agents (second row of chairs on the lawn), smaller cards and a search box
 
 ## Tested
 - v0.3 packaged app on Linux: a full task through the real Claude Code program, update check, damaged and good downloads
-- `npm test`: 19 tests. Three of them drive the real Claude Code program against a fake local API
+- `npm test`: 23 tests. Four of them drive the real Claude Code program against a fake local API
 - The full app in Practice mode on Linux, checked with screenshots
 - The owner started v0.1 on Windows 10 with Node 26, and confirmed v0.3.2 works
 
 ## Not tested
 - A real OpenRouter key (tested against a fake server only)
-- The eleven ready-made agents on real tasks
+- The ready-made agents on real tasks, including how well the Instructor plans with a real model
 - Live mode with a real signed-in Claude account
 - On Windows: key encryption, notifications, opening files
 - Speed on a real graphics card or a weak PC
@@ -37,8 +39,6 @@ Last updated: 2026-12-27
 ## Left to do
 1. Run Live on the owner's PC and fix what shows up
 2. Try the ready-made agents on real work and tune their instructions
-3. Boss agent that splits a goal between the others
-4. Agents passing work to each other
 5. Video editor agent (needs FFmpeg)
 6. Outside services: images, video, 3D models, posting
 
@@ -52,6 +52,8 @@ Last updated: 2026-12-27
 - Arena's free site is not automated: its terms ban programmatic use. Its paid API could be added later
 - Z.ai was added because OpenRouter's sign-up check blocked the owner. Local models are out: they need far more graphics memory than this PC has
 - Free services accept only zero-price models, get no commands, and use a separate Claude Code folder so the Claude sign-in is never involved
+- The Instructor waits inside one tool call and gives up his queue place meanwhile, so "1 at a time" cannot lock up. Tested with a 5 minute wait
+- Only one Instructor, and he cannot give work to himself: no loops
 - Trading stays demo only, and fixed tested code places orders, not a chat agent
 - File organiser must move, never delete, and keep an undo list
 - The user's own Claude Code settings are not loaded, so old "always allow" rules cannot skip approvals

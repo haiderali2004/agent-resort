@@ -113,3 +113,23 @@ test('free agent: every request uses the free model and the right key, no comman
     assert.ok(!fs.readFileSync(path.join(dir, 'd.json'), 'utf8').includes('test-key'));
   } finally { e.close(); api.server.close(); }
 });
+
+test('live instructor: Claude Code really calls the other agents and gets their answers', { timeout: 400000 }, async () => {
+  const wait = Number(process.env.SLOW_MS) || 1500; let answer = '';
+  const { api, e } = await setup((j) => {
+    const sys = JSON.stringify(j.system), msgs = JSON.stringify(j.messages);
+    if (!/You are the instructor/.test(sys)) return { type: 'text', text: 'PROMPT: a red barber chair' };
+    if (/tool_result/.test(msgs)) { answer = msgs; return { type: 'text', text: 'Iris wrote it.' }; }
+    assert.match(sys, /Iris, Prompt engineer/);
+    return { type: 'tool_use', name: 'mcp__resort__ask_agents', input: { jobs: [{ agent: 'Iris', task: 'Write an image prompt for a barbershop' }, { agent: 'Leo', task: 'hi' }] } };
+  });
+  const live = e.runners.live; e.runners.live = async (o) => { if (!o.agent.lead) await new Promise((r) => setTimeout(r, wait)); return live(o); };
+  try {
+    e.setSettings({ maxParallel: 1 }); const boss = e.addPreset('boss'); e.addPreset('prompts');
+    const id = e.submit(boss, 'Ask Iris for a prompt'); const t = e.tasks.find((x) => x.id === id);
+    await until(() => !['queued', 'running', 'waiting'].includes(t.status), 390000);
+    assert.equal(t.status, 'done', t.error); assert.equal(t.result, 'Iris wrote it.');
+    assert.match(answer, /Iris \(Prompt engineer\) finished/); assert.match(answer, /a red barber chair/); assert.match(answer, /Leo \(Free helper\) finished/);
+    assert.equal(e.approvals.size, 0);
+  } finally { e.close(); api.server.close(); }
+});

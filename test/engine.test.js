@@ -186,7 +186,7 @@ test('service errors are explained, and a refused key is never kept', async () =
 test('add, edit and remove an agent; it survives a restart and keeps its files', async () => {
   const { e, dir } = make();
   const form = { name: 'Sana', job: 'Email writer!', role: 'You write short friendly emails.', color: '#5fa8e0', hat: 'cap', web: true, commands: false, readAll: true, tools: ['Bash'], id: '../../x' };
-  for (const bad of [{ name: '' }, { name: 'zara' }, { role: 'x' }, { color: 'red;}' }, { hat: 'crown' }]) assert.throws(() => e.addAgent({ ...form, ...bad }));
+  for (const bad of [{ name: '' }, { name: 'zara' }, { role: 'x' }, { color: 'red;}' }, { hat: 'sombrero' }]) assert.throws(() => e.addAgent({ ...form, ...bad }));
   const id = e.addAgent({ ...form, readAll: false }, { provider: 'zai', model: 'glm-4.5-flash' });
   assert.match(id, /^email-writer-[0-9a-f]{4}$/);
   assert.deepEqual(e.agent(id).tools, ['Read', 'Write', 'Edit', 'Glob', 'Grep', 'WebSearch', 'WebFetch']);
@@ -205,12 +205,12 @@ test('add, edit and remove an agent; it survives a restart and keeps its files',
 
 test('ready-made agents: all work, none twice, and the island has a limit', () => {
   const { e } = make(); const ids = agents.filter((a) => a.needs === 'click').map((a) => a.id);
-  assert.equal(ids.length, 11);
+  assert.equal(ids.length, 13);
   for (const id of ids) { const one = make().e, a = one.agent(one.addPreset(id)); assert.equal(a.brain.provider === 'zai', !!agents.find((x) => x.id === id).free); assert.ok(a.brain.provider === 'claude' || !(a.web || a.commands)); }
   for (const id of ids) e.addPreset(id);
   assert.throws(() => e.addPreset('bugs'), /already/); assert.throws(() => e.addPreset('trading'), /not ready/); assert.throws(() => e.addPreset('constructor'), /not ready/);
   const f = { job: 'x', role: 'You do something.', color: '#5fa8e0', hat: 'cap' };
-  for (let i = 0; i < 9; i++) e.addAgent({ ...f, name: 'Agent ' + i });
+  for (let i = 0; i < 7; i++) e.addAgent({ ...f, name: 'Agent ' + i });
   assert.throws(() => e.addAgent({ ...f, name: 'C' }), /full/);
   assert.equal(new Set(e.active().map((a) => a.name)).size, 24);
 });
@@ -226,4 +226,66 @@ test('the reporter gets a fresh summary and may read, not write, the other folde
   assert.equal(autoAllowed('Read', { file_path: '../../d.json' }, cwd, all), false);
   assert.equal(autoAllowed('Write', { file_path: '../web/index.html' }, cwd, all), false);
   assert.equal(autoAllowed('Read', { file_path: '../web/index.html' }, cwd), false);
+});
+
+test('the instructor: hands out work side by side, passes files on, and never blocks itself', async () => {
+  let reply; const seen = {};
+  const { e, dir } = make(undefined, async ({ agent, task, cwd, on }) => {
+    if (agent.lead) {
+      const one = await on.handOut([{ agent: 'iris', task: 'Write a prompt' }, { agent: 'Website builder', task: 'Make a page' }, { agent: 'Pixel', task: 'Draw' }]);
+      const two = await on.handOut([{ agent: 'Rex', task: 'Check it', files: ['Iris/out/p.md'] }, { agent: 'Rio', task: 'x', files: ['Iris/../../d.json'] }, { agent: 'Rio', task: 'y', files: ['Iris/none.md'] }]);
+      reply = [one, two]; return { text: 'ok' };
+    }
+    seen[agent.name] = task.prompt;
+    if (agent.name === 'Iris') { fs.mkdirSync(path.join(cwd, 'out'), { recursive: true }); fs.writeFileSync(path.join(cwd, 'out/p.md'), 'PROMPT'); }
+    if (agent.name === 'Rex') { assert.equal(fs.readFileSync(path.join(cwd, task.handed[0]), 'utf8'), 'PROMPT'); throw new Error('found a bug'); }
+    return { text: `${agent.name} says hi` };
+  });
+  e.setSettings({ maxParallel: 1 });
+  const boss = e.addPreset('boss'); e.addPreset('prompts'); e.addPreset('bugs');
+  assert.throws(() => e.addPreset('boss'), /already/);
+  const id = e.submit(boss, 'go'); await until(() => task(e, id).status === 'done');
+  assert.match(reply[0], /### Iris \(Prompt engineer\) finished\nIris says hi\nFiles: Iris\/out\/p\.md/);
+  assert.match(reply[0], /Zara says hi/); assert.match(reply[0], /Pixel: nobody has that name\. The team is: Zara/); assert.ok(!/Adam \(/.test(reply[0]));
+  assert.match(reply[1], /Rex \(Bug hunter\) did not finish\nfound a bug\nFiles: none/);
+  assert.equal((reply[1].match(/Rio: could not start/g) || []).length, 2);
+  assert.match(seen.Rex, /Files for this task: from-/);
+  const kid = e.tasks.find((t) => t.prompt === 'Write a prompt'); assert.equal(kid.askedBy, 'Adam'); assert.equal(kid.parentId, id);
+  assert.equal(e.waiters.size, 0); assert.ok(fs.existsSync(path.join(dir, 'd.json')));
+});
+
+test('the instructor: stop stops everyone, stopping a helper is reported, and jobs are capped', async () => {
+  let n = 0, last;
+  const { e } = make(undefined, async ({ agent, on, controller }) => {
+    if (agent.lead) { for (let i = 0; i < 5; i++) last = await on.handOut([{ agent: 'Zara', task: 't' }, { agent: 'Rio', task: 't' }, { agent: 'Nova', task: 't' }]); return { text: 'ok' }; }
+    n++; if (hold) await new Promise((r, x) => controller.signal.addEventListener('abort', () => x(new Error('stopped'))));
+    return { text: 'ok' };
+  });
+  let hold = true; e.setSettings({ maxParallel: 2 }); const boss = e.addPreset('boss');
+  const a = e.submit(boss, 'go'); await until(() => e.tasks.filter((t) => t.parentId === a && t.status === 'running').length === 2);
+  e.stop(a); await until(() => e.tasks.every((t) => t.status === 'stopped')); assert.equal(e.waiters.size, 0);
+  const b = e.submit(boss, 'go'); await until(() => e.tasks.some((t) => t.parentId === b && t.status === 'running'));
+  hold = false; e.stop(e.tasks.find((t) => t.parentId === b && t.status === 'running').id);
+  for (const t of e.tasks.filter((x) => x.parentId === b && x.status === 'running')) e.stop(t.id);
+  await until(() => task(e, b).status === 'done');
+  assert.equal(e.tasks.filter((t) => t.parentId === b).length, 12); assert.match(last, /12 jobs at most/);
+});
+
+test('the log keeper: gets old and new logs, live ones too, and never his own', async () => {
+  const { e, dir } = make(undefined, async ({ agent, on }) => {
+    on.tool('Bash', { command: 'npm test' }); on.say('step two'); await new Promise((r) => setTimeout(r, 30)); on.say('step three');
+    await new Promise((r) => setTimeout(r, 30));
+    if (agent.id === 'posts') throw new Error('disk on fire'); return { text: 'All good' };
+  });
+  const old = e.submit('web', 'before he came'); await until(() => task(e, old).status === 'done'); assert.equal(e.pickups.length, 0);
+  const id = e.addPreset('logs'), root = path.join(dir, 'w', id), index = () => fs.readFileSync(path.join(root, 'index.md'), 'utf8');
+  assert.match(index(), /Zara \| done, practice \| before he came \| logs\/\d{4}-\d\d-\d\d\/\d{4}-web-/); assert.equal(e.pickups.length, 0);
+  e.collectEvery = 10; const b = e.submit('posts', 'write'); await until(() => e.pickups.length > 0); assert.equal(task(e, b).status, 'running');
+  await until(() => task(e, b).status === 'failed');
+  const { logPath } = require('../src/main/log-keeper'); const text = fs.readFileSync(path.join(root, logPath(task(e, b))), 'utf8');
+  assert.match(text, /Status: failed/); assert.match(text, /tool: Running npm test/); assert.match(text, /## Problem\n\ndisk on fire/); assert.equal((index().match(/Rio/g) || []).length, 1);
+  const n = e.pickups.at(-1).n, c = e.submit(id, 'what failed?'); await until(() => task(e, c).status === 'done');
+  assert.equal(e.pickups.at(-1).n, n); assert.deepEqual(task(e, c).files, []); assert.ok(!/what failed/.test(index()));
+  fs.rmSync(path.join(root, 'logs'), { recursive: true }); fs.writeFileSync(path.join(root, 'logs'), 'in the way');
+  const d = e.submit('web', 'still fine'); await until(() => task(e, d).status === 'done');
 });

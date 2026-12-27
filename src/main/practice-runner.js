@@ -40,6 +40,13 @@ function createPracticeRunner({ stepMs = 4500 } = {}) {
       const t = setTimeout(() => { signal.removeEventListener('abort', stop); res(); }, stepMs);
       signal.addEventListener('abort', stop, { once: true });
     });
+    if (agent.lead) {
+      await wait(); on.say('I will ask two agents, then report back.'); await wait();
+      const team = on.team().slice(-2);
+      if (team.length) await on.handOut(team.map((a) => ({ agent: a.name, task: `Practice job from ${agent.name}` })));
+      if (controller.signal.aborted) throw new Error('stopped');
+      return { text: `This was a practice run. ${team.map((a) => a.name).join(' and ') || 'Nobody'} pretended to work for me. Switch to Live to get the real thing.` };
+    }
     for (const [kind, a, b] of SCRIPTS[agent.id] || SCRIPTS.helper) {
       await wait();
       if (kind === 'say') on.say(a);

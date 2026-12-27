@@ -1,25 +1,8 @@
 'use strict';
 // Live mode: runs one task on Claude Code through the Claude Agent SDK.
-const fs = require('fs');
 const path = require('path');
+const { isInside } = require('./inside');
 const { provider, providerEnv, providerError } = require('./providers');
-
-/** True when `target` really sits inside `root`, following symlinks of whatever already exists. */
-function isInside(root, target) {
-  const real = (p) => {
-    let head = path.resolve(p); const tail = [];
-    for (;;) {
-      try { return path.join(fs.realpathSync(head), ...tail); }
-      catch {
-        const up = path.dirname(head);
-        if (up === head) return path.resolve(p);
-        tail.unshift(path.basename(head)); head = up;
-      }
-    }
-  };
-  const rel = path.relative(real(root), real(target));
-  return rel === '' || (!rel.startsWith('..' + path.sep) && rel !== '..' && !path.isAbsolute(rel));
-}
 
 /** Files may be written freely in the agent's own folder. Everything else needs the user. */
 function autoAllowed(tool, input, cwd, readRoot = cwd) {
@@ -34,6 +17,10 @@ function autoAllowed(tool, input, cwd, readRoot = cwd) {
   if (['Read', 'Glob', 'Grep'].includes(tool)) return isInside(readRoot, path.resolve(cwd, p || '.'));
   return ['WebSearch', 'WebFetch', 'TodoWrite'].includes(tool);
 }
+
+// Other agents can work for a long time, and wait for the user's OK, before a hand-out returns.
+const HOURS = String(12 * 3600 * 1000);
+const WAIT_LONG = { MCP_TOOL_TIMEOUT: HOURS, CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT: HOURS, CLAUDE_CODE_SDK_MCP_TOOL_IDLE_TIMEOUT: HOURS, CLAUDE_CODE_STREAM_CLOSE_TIMEOUT: HOURS };
 
 function detailFor(tool, input) {
   if (input.command) return String(input.command);
@@ -51,7 +38,7 @@ function friendlyError(text) {
 
 function createClaudeRunner({ env, maxTurns = 80, getKey = () => '', findProgram = () => undefined, serviceBase = {}, serviceDir = () => undefined } = {}) {
   return async function run({ agent, notes, task, cwd, sessionId, model, brain, controller, on }) {
-    const { query } = await import('@anthropic-ai/claude-agent-sdk');
+    const { query, tool, createSdkMcpServer } = await import('@anthropic-ai/claude-agent-sdk');
 
     const free = brain && brain.provider !== 'claude' ? brain.provider : null; // the free service's id, if any
     const key = free ? getKey(free) : '';
@@ -59,6 +46,22 @@ function createClaudeRunner({ env, maxTurns = 80, getKey = () => '', findProgram
     const role = `Your name is ${agent.name}. ${agent.role}\n\nWork only in the current folder. Finish with a short, plain summary of what you made and which file to open first.${notes ? `\n\nStanding notes from the user:\n${notes}` : ''}`;
     // Free models vary a lot, so they never get commands. Web search is run by Anthropic and does not exist there.
     const tools = free ? agent.tools.filter((t) => ['Read', 'Write', 'Edit', 'Glob', 'Grep'].includes(t)) : agent.tools;
+
+    // The instructor's one special tool: give work to other agents and wait for the results.
+    let team = '', mcpServers;
+    if (agent.lead) {
+      const { z } = require('zod');
+      team = `\n\nYour team:\n${on.team().map((a) => `- ${a.name}, ${a.job}. Can: ${a.can}.`).join('\n')}`;
+      const job = z.object({
+        agent: z.string().describe('The name from your team list'),
+        task: z.string().min(1).describe('A complete instruction. The agent cannot see this conversation or the other agents\' answers, so include every detail it needs, word for word where it matters'),
+        files: z.array(z.string()).optional().describe('Files to hand over, written as Name/file exactly as they appear in earlier results'),
+      });
+      mcpServers = { resort: createSdkMcpServer({ name: 'resort', alwaysLoad: true, tools: [
+        tool('ask_agents', 'Give one or more agents a job and wait until all of them finish. Jobs in one call run side by side, so use separate calls when one job needs the result of another. Returns each agent\'s answer and its files.',
+          { jobs: z.array(job).min(1).max(6) }, async ({ jobs }) => ({ content: [{ type: 'text', text: await on.handOut(jobs) }] })),
+      ] }) };
+    }
 
     const program = findProgram(); // undefined: let the SDK use its own copy (running from source)
     if (program === null) throw new Error('Claude Code is not installed on this computer. Open Command Prompt, run "npm install -g @anthropic-ai/claude-code", then try again.');
@@ -76,15 +79,17 @@ function createClaudeRunner({ env, maxTurns = 80, getKey = () => '', findProgram
           model: model || undefined,
           maxTurns,
           systemPrompt: free
-            ? `${role}\n\nThe current folder is ${cwd}. Use full paths inside it for files. Your only tools are ${tools.join(', ')}.`
-            : { type: 'preset', preset: 'claude_code', append: role },
+            ? `${role}${team}\n\nThe current folder is ${cwd}. Use full paths inside it for files. Your only tools are ${[...tools, agent.lead && 'ask_agents'].filter(Boolean).join(', ')}.`
+            : { type: 'preset', preset: 'claude_code', append: role + team },
           tools,
           permissionMode: 'default',
           settingSources: [], // the user's own allow-rules must not skip this app's approvals
           strictMcpConfig: true,
-          env: { ...process.env, ...env, ...(free && providerEnv({ id: free, key, model, base: serviceBase[free], configDir: serviceDir(free) })) },
+          mcpServers,
+          env: { ...process.env, ...env, ...(agent.lead && WAIT_LONG), ...(free && providerEnv({ id: free, key, model, base: serviceBase[free], configDir: serviceDir(free) })) },
           stderr: (d) => { stderr = (stderr + d).slice(-4000); },
           canUseTool: async (tool, input) => {
+            if (agent.lead && tool === 'mcp__resort__ask_agents') return { behavior: 'allow', updatedInput: input };
             if (autoAllowed(tool, input, cwd, agent.readAll ? path.dirname(cwd) : cwd)) return { behavior: 'allow', updatedInput: input };
             const ok = await on.approve(tool, input, detailFor(tool, input));
             return ok

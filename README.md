@@ -63,6 +63,21 @@ You can add 20, and up to 4 work at the same time. **Edit** under an agent's nam
 - Running commands always asks you first. Web search and commands need Claude.
 - The Reporter may read, but not change, the other agents' folders. The app also gives it a list of finished tasks.
 
+## The Instructor
+
+Add him from **Add agent**. Tell him what you want and, if you like, who should do it:
+"Ask Iris for a landing page prompt, give it to Zara, then have Rex check the page."
+
+- He passes text and files from one agent to the next and reports back at the end.
+- One instruction can give out 12 jobs at most. Every job uses that agent's own model and limits.
+- Helpers still ask you before running a command. Stopping him stops the work he gave out.
+
+## The Log keeper
+
+Once he is on the island, the app saves every agent's log to his folder: one file per task and an `index.md`.
+Saving uses no AI. Each drone flight is a log that was really saved. Ask him questions about what happened; that does use his model.
+The logs stay on this computer and are never deleted by the app, so clear old ones from his folder if it grows large.
+
 ## Work on the code
 
 - `npm install`, then `npm start`

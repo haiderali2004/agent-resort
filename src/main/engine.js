@@ -6,10 +6,13 @@ const fs = require('fs');
 const path = require('path');
 const { randomUUID } = require('crypto');
 const { PROVIDERS } = require('./providers');
+const { isInside } = require('./inside');
+const { writeLog, addToIndex } = require('./log-keeper');
 const { MAX_CUSTOM, PRESETS, cleanDef, toAgent } = require('./custom');
 
 const MAX_LOG = 300;
 const MAX_TASKS = 200;
+const MAX_HANDOUTS = 12; // jobs one instruction may give out, so a confused plan cannot burn through the limits
 const ACTIVE = new Set(['queued', 'running', 'waiting']);
 
 // Which place on the island a tool belongs to.
@@ -33,6 +36,7 @@ function describeTool(tool, input = {}) {
     case 'WebSearch': return `Searching the web: ${cut(input.query, 60)}`;
     case 'WebFetch': return `Reading ${cut(input.url, 60)}`;
     case 'Bash': case 'PowerShell': return `Running ${cut(input.command, 70)}`;
+    case 'mcp__resort__ask_agents': return 'Giving out work';
     default: return `Using ${tool}`;
   }
 }
@@ -53,7 +57,10 @@ class Engine extends EventEmitter {
     this.hasKey = hasKey;
     this.approvals = new Map();
     this.controllers = new Map();
+    this.waiters = new Map(); // task id -> called when that task ends
     this.stations = {};
+    this.pickups = []; // the last few logs collected, so the window can fly a drone for each
+    this.collectEvery = 8000;
     this.settings = { mode: 'practice', maxParallel: 2, model: '' };
     this.tasks = [];
     this.sessions = {};
@@ -95,7 +102,7 @@ class Engine extends EventEmitter {
     // Nothing survives a restart mid-run. Never restart work (and spend usage) silently.
     for (const t of this.tasks) if (ACTIVE.has(t.status)) {
       t.status = 'interrupted'; t.endedAt = t.endedAt || Date.now();
-      t.error = 'The app closed before this finished.';
+      t.error = 'The app closed before this finished.'; delete t.delegating;
     }
   }
 
@@ -121,6 +128,7 @@ class Engine extends EventEmitter {
       notes: this.notes,
       workspace: this.workspace,
       stations: { ...this.stations },
+      pickups: this.pickups,
       approvals: [...this.approvals.values()].map(({ resolve, ...a }) => a),
     };
   }
@@ -152,6 +160,7 @@ class Engine extends EventEmitter {
     fs.mkdirSync(this.cwd(def.id), { recursive: true });
     this.brains[def.id] = agent.brain;
     this.custom.push(def); this.agents.push(agent);
+    if (agent.keeper) for (const t of [...this.tasks].reverse()) if (!ACTIVE.has(t.status)) this._collect(t, true, true); // start with the history there is
     this._changed(true);
     return def.id;
   }
@@ -169,7 +178,7 @@ class Engine extends EventEmitter {
   editAgent(agentId, form, brain) {
     const a = this.agent(agentId), i = this.custom.findIndex((c) => c.id === agentId);
     if (i < 0) throw new Error('Only agents you added can be edited.');
-    const old = this.custom[i], def = cleanDef({ ...form, readAll: old.readAll, preset: old.preset, hint: old.hint }, agentId);
+    const old = this.custom[i], def = cleanDef({ ...form, readAll: old.readAll, lead: old.lead, keeper: old.keeper, preset: old.preset, hint: old.hint }, agentId);
     this._nameFree(def.name, agentId);
     this.custom[i] = def; delete this.names[agentId];
     Object.assign(a, toAgent(def));
@@ -233,25 +242,94 @@ class Engine extends EventEmitter {
   /** Forget the conversation so the next task starts fresh. Files stay. */
   newConversation(agentId) { this.agent(agentId); delete this.sessions[agentId]; for (const p of Object.keys(PROVIDERS)) delete this.sessions[`${agentId}:${p}`]; this._changed(true); }
 
-  submit(agentId, prompt) {
+  submit(agentId, prompt) { return this._enqueue(agentId, prompt, this.settings.mode).id; }
+
+  _enqueue(agentId, prompt, mode, extra = {}) {
     const { brain, name } = this.agent(agentId);
     prompt = String(prompt || '').trim();
     if (!prompt) throw new Error('The task is empty');
-    if (this.settings.mode === 'live' && brain.provider !== 'claude' && !this.hasKey(brain.provider)) throw new Error(`${name} needs a ${PROVIDERS[brain.provider].label} key first. Add it in Settings.`);
-    const task = { id: randomUUID(), agentId, prompt, brain: { ...brain }, mode: this.settings.mode, status: 'queued', createdAt: Date.now(), log: [], files: [] };
+    if (mode === 'live' && brain.provider !== 'claude' && !this.hasKey(brain.provider)) throw new Error(`${name} needs a ${PROVIDERS[brain.provider].label} key first. Add it in Settings.`);
+    const task = { id: randomUUID(), agentId, prompt, brain: { ...brain }, mode, status: 'queued', createdAt: Date.now(), log: [], files: [], ...extra };
     this.tasks.unshift(task);
     if (this.tasks.length > MAX_TASKS) this.tasks = this.tasks.filter((t, i) => i < MAX_TASKS || ACTIVE.has(t.status));
     this._changed(true);
     this._pump();
-    return task.id;
+    return task;
+  }
+
+  _ended(task) { const w = this.waiters.get(task.id); this.waiters.delete(task.id); w?.(); }
+
+  /** Who the instructor can give work to. */
+  _team() {
+    return this.active().filter((a) => !a.lead).map((a) => ({
+      name: a.name, job: a.job,
+      can: ['write files', a.tools.includes('WebSearch') && a.brain.provider === 'claude' && 'search the web', a.tools.includes('Bash') && a.brain.provider === 'claude' && 'run commands'].filter(Boolean).join(', '),
+    }));
+  }
+
+  /** Copy "Name/file" into another agent's folder. Returns the new relative paths. */
+  _handOver(refs, to) {
+    return (refs || []).slice(0, 20).map((ref) => {
+      const [, who, rel] = /^([^/\\]+)[/\\](.+)$/.exec(String(ref)) || [];
+      const from = who && this.active().find((a) => a.name.toLowerCase() === who.trim().toLowerCase());
+      if (!from) throw new Error(`"${ref}" is not a known file. Write it as Name/file, with the agent's name.`);
+      const src = path.resolve(this.cwd(from.id), rel);
+      if (!isInside(this.cwd(from.id), src) || !fs.existsSync(src) || !fs.statSync(src).isFile()) throw new Error(`${from.name} has no file called ${rel}.`);
+      if (fs.statSync(src).size > 50e6) throw new Error(`${rel} is too big to hand over.`);
+      if (from.id === to.id) return path.relative(this.cwd(to.id), src);
+      const dest = path.join(`from-${from.id}`, path.relative(this.cwd(from.id), src)), full = path.join(this.cwd(to.id), dest);
+      fs.mkdirSync(path.dirname(full), { recursive: true });
+      if (!isInside(this.cwd(to.id), full)) throw new Error('That file cannot be handed over.');
+      fs.copyFileSync(src, full); const now = new Date(); fs.utimesSync(full, now, now);
+      return dest;
+    });
+  }
+
+  /** Run jobs for the instructor and wait for all of them. Problems come back as text it can act on. */
+  async _handOut(lead, jobs, signal) {
+    if (signal.aborted || this.closed) throw new Error('stopped');
+    const leadName = this.agent(lead.agentId).name, kids = [];
+    const reports = jobs.map((job) => {
+      const want = String(job.agent || '').trim().toLowerCase();
+      const to = this.active().find((a) => !a.lead && a.name.toLowerCase() === want) || this.active().find((a) => !a.lead && a.job.toLowerCase() === want);
+      if (!to) return async () => `### ${job.agent}: nobody has that name. The team is: ${this._team().map((a) => `${a.name} (${a.job})`).join(', ')}.`;
+      if ((lead.handouts = (lead.handouts || 0) + 1) > MAX_HANDOUTS) return async () => `### ${to.name}: not started. One instruction can give out ${MAX_HANDOUTS} jobs at most. Report what is done and what is left.`;
+      let kid;
+      try {
+        const got = this._handOver(job.files, to);
+        const extra = got.length ? `\n\nFiles for this task: ${got.join(', ')}` : '';
+        kid = this._enqueue(to.id, `${String(job.task || '').trim()}${extra}`, lead.mode, { parentId: lead.id, askedBy: leadName, handed: got });
+      } catch (e) { return async () => `### ${to.name}: could not start. ${e.message}`; }
+      kids.push(to.name);
+      this._log(lead, 'tool', `Asked ${to.name}: ${kid.prompt.slice(0, 300)}`);
+      return async () => {
+        if (ACTIVE.has(kid.status)) await new Promise((r) => this.waiters.set(kid.id, r));
+        const how = { done: 'finished', failed: 'did not finish', stopped: 'was stopped by the user, so do not ask again' }[kid.status] || kid.status;
+        this._log(lead, kid.status === 'done' ? 'allowed' : 'problem', `${to.name} ${kid.status === 'done' ? 'finished' : kid.status === 'stopped' ? 'was stopped' : 'did not finish'}`); this._changed();
+        const text = kid.result || kid.error || '', files = kid.files.map((f) => `${to.name}/${f.split(path.sep).join('/')}`);
+        return `### ${to.name} (${to.job}) ${how}\n${text.slice(0, 8000)}${text.length > 8000 ? '\n[cut here]' : ''}\nFiles: ${files.join(', ') || 'none'}`;
+      };
+    });
+    if (kids.length) {
+      // While waiting, the instructor gives up its place in the queue. Otherwise "1 at a time" would wait for itself.
+      lead.delegating = true;
+      this._place(lead.agentId, 'gazebo', `Waiting for ${kids.length > 2 ? `${kids.length} agents` : kids.join(' and ')}`);
+      this._changed(true); this._pump();
+    }
+    const out = await Promise.all(reports.map((r) => r()));
+    delete lead.delegating;
+    if (!signal.aborted) this._place(lead.agentId, 'gazebo', 'Thinking');
+    this._changed();
+    return out.join('\n\n');
   }
 
   stop(taskId) {
     const t = this.tasks.find((x) => x.id === taskId);
     if (!t || !ACTIVE.has(t.status)) return false;
-    if (t.status === 'queued') { t.status = 'stopped'; t.endedAt = Date.now(); this._changed(true); return true; }
+    if (t.status === 'queued') { t.status = 'stopped'; t.endedAt = Date.now(); this._collect(t, true); this._changed(true); this._ended(t); return true; }
     t.stopRequested = true;
     this.controllers.get(taskId)?.abort();
+    for (const k of this.tasks.filter((x) => x.parentId === taskId)) this.stop(k.id); // stopping the instructor stops what it started
     return true;
   }
 
@@ -267,7 +345,7 @@ class Engine extends EventEmitter {
     if (this.closed) return;
     const busy = this.tasks.filter((t) => t.status === 'running' || t.status === 'waiting');
     const busyAgents = new Set(busy.map((t) => t.agentId));
-    let free = this.settings.maxParallel - busy.length;
+    let free = this.settings.maxParallel - busy.filter((t) => !t.delegating).length;
     // Oldest first; an agent does one task at a time so it never fights itself over files.
     for (const t of this.tasks.filter((x) => x.status === 'queued').reverse()) {
       if (free <= 0) break;
@@ -277,7 +355,20 @@ class Engine extends EventEmitter {
     }
   }
 
+  /** Save a task's log to the log keeper's folder, if there is one. Never lets a full disk or locked file break the task. */
+  _collect(task, final = false, silent = false) {
+    const keeper = this.agents.find((a) => a.keeper), who = this.agents.find((a) => a.id === task.agentId);
+    if (!keeper || !who || who === keeper) return;
+    try {
+      writeLog(this.cwd(keeper.id), task, who);
+      if (final) addToIndex(this.cwd(keeper.id), task, who);
+      if (!silent) this.pickups = [...this.pickups, { n: (this.pickups.at(-1)?.n || 0) + 1, agentId: task.agentId }].slice(-8);
+    } catch (e) { this.emit('collect-error', e); }
+  }
+
   _log(task, kind, text) {
+    const now = Date.now(); this.lastPickup ??= new Map();
+    if (now - (this.lastPickup.get(task.id) ?? task.startedAt ?? now) > this.collectEvery) { this.lastPickup.set(task.id, now); setImmediate(() => { if (ACTIVE.has(task.status)) this._collect(task); }); }
     task.log.push({ at: Date.now(), kind, text: String(text).slice(0, 6000) });
     if (task.log.length > MAX_LOG) task.log.splice(0, task.log.length - MAX_LOG);
   }
@@ -306,6 +397,8 @@ class Engine extends EventEmitter {
         if (task.status === 'running') this._place(agent.id, stationForTool(tool), label);
         this._changed();
       },
+      team: () => this._team(),
+      handOut: (jobs) => this._handOut(task, jobs, ctrl.signal),
       problem: (text) => { this._log(task, 'problem', text); this._changed(); },
       session: (id) => { if (task.mode === 'live') this.sessions[sessionKey] = id; },
       forgetSession: () => { delete this.sessions[sessionKey]; },
@@ -355,13 +448,15 @@ class Engine extends EventEmitter {
     }
     for (const a of [...this.approvals.values()]) if (a.taskId === task.id) a.resolve('deny');
     if (ctrl.signal.aborted) task.status = 'stopped';
-    delete task.stopRequested;
+    delete task.stopRequested; delete task.delegating;
     task.endedAt = Date.now();
-    task.files = changedFiles(cwd, task.startedAt).filter((f) => !(agent.readAll && f === 'recent-work.md'));
+    task.files = changedFiles(cwd, task.startedAt).filter((f) => !(agent.readAll && f === 'recent-work.md') && !(agent.keeper && (f === 'index.md' || f.startsWith('logs' + path.sep))) && !task.handed?.includes(f));
     this.controllers.delete(task.id);
     delete this.stations[agent.id];
+    this.lastPickup?.delete(task.id); this._collect(task, true);
+    this._ended(task);
     this._changed(!this.closed);
-    if (!this.closed) this.emit('finished', { agent, task });
+    if (!this.closed && !task.parentId) this.emit('finished', { agent, task });
     this._pump();
   }
 
