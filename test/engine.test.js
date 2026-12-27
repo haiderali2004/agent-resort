@@ -68,7 +68,9 @@ test('a failing agent does not block the queue', async () => {
 
 test('restart keeps history and names, and marks cut-off work without rerunning it', async () => {
   const { e, dir } = make();
-  e.rename('web', 'Mason');
+  e.rename('web', '  Mason ');
+  assert.throws(() => e.rename('posts', 'mason'), /already called/);
+  assert.throws(() => e.rename('posts', '  '), /needed/);
   const id = e.submit('web', 'x');
   const { e: e2 } = make(dir);
   assert.equal(task(e2, id).status, 'interrupted');

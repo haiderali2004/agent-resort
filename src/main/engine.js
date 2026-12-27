@@ -136,6 +136,7 @@ class Engine extends EventEmitter {
   rename(agentId, name) {
     name = String(name || '').trim().slice(0, 20);
     if (!name) throw new Error('A name is needed');
+    if (this.active().some((a) => a.id !== agentId && a.name.toLowerCase() === name.toLowerCase())) throw new Error(`Another agent is already called ${name}.`);
     this.agent(agentId).name = name;
     this.names[agentId] = name;
     this._changed(true);

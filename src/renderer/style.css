@@ -54,7 +54,7 @@ button:hover { background: #dbeeee; }
 #panel { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; height: 100vh; border-left: 1px solid var(--line); }
 #who { padding: 16px 18px 12px; border-bottom: 1px solid var(--line); }
 #who .head { display: grid; grid-template-columns: 34px minmax(0, 1fr); gap: 0 12px; margin-bottom: 10px; }
-#who input { font: 600 21px/1.2 Fredoka, sans-serif; border: 0; border-radius: 6px; padding: 0 4px; margin-left: -4px; width: 100%; background: none; }
+#who input { font: 600 21px/1.2 Fredoka, sans-serif; border: 0; border-bottom: 1px dashed #8fb0b6; border-radius: 6px 6px 0 0; padding: 0 4px; margin-left: -4px; width: 100%; background: none; }
 #who input:hover { background: var(--wash); }
 #who .job { color: var(--soft); font-size: 14px; }
 #who .row button { padding: 5px 12px; font-size: 14px; }
@@ -88,6 +88,10 @@ textarea, #settings input, #settings select { width: 100%; min-width: 0; border:
 .notes { margin-top: 10px; }
 .notes summary { margin: 0; }
 .notes textarea { margin-top: 6px; font-size: 14px; }
+
+#names { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 12px; }
+#settings #names label { margin: 0; font-weight: 400; font-size: 13px; color: var(--soft); }
+#names input { margin-top: 2px; color: var(--ink); font-size: 15px; }
 
 dialog { border: 0; border-radius: 18px; padding: 20px 22px; width: min(680px, calc(100vw - 48px)); max-height: 82vh; color: var(--ink); background: var(--panel); }
 dialog::backdrop { background: #0b2c3380; }

@@ -15,6 +15,7 @@ Last updated: 2026-12-27
 - v0.2: Leo (free helper on OpenRouter), a "Brain" choice per agent, encrypted OpenRouter key, up to 4 at once
 - v0.2: "Copy and open Arena" button (copies the text and opens the site, nothing automated)
 - v0.3: installed Windows app with icon and shortcuts, Check for updates, standing notes per agent
+- v0.3.2: rename agents in Settings; two agents cannot share a name
 
 ## Tested
 - v0.3 packaged app on Linux: a full task through the real Claude Code program, update check, damaged and good downloads
@@ -30,7 +31,7 @@ Last updated: 2026-12-27
 - Speed on a real graphics card or a weak PC
 
 ## Left to do
-0. Repo is live. Publish v0.3.1 (Actions > Release > Run workflow), install that release, then prove an update with v0.3.2. The v0.3.0 release is incomplete: its upload failed halfway
+0. Confirm an in-app update on the owner's PC (v0.3.1 is published, v0.3.2 is next). The v0.3.0 release has no update file: its upload failed halfway
 1. Run Live on the owner's PC and fix what shows up
 2. Next agents: Bug hunter, Scout, Reporter (Claude Code alone is enough)
 3. Boss agent that splits a goal between the others

@@ -40,6 +40,9 @@
   <form method="dialog"><h2>Settings</h2><button class="close" aria-label="Close">Close</button></form>
   <label>Updates</label>
   <div class="row"><span id="update-text"></span><button id="update-go"></button></div>
+  <label id="names-label">Agent names</label>
+  <div id="names" role="group" aria-labelledby="names-label"></div>
+  <p id="names-note" class="hint" aria-live="polite"></p>
   <label for="parallel">Agents working at the same time</label>
   <select id="parallel"><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option></select>
   <p class="hint">More at once finishes sooner but uses your limits faster. Extra tasks wait their turn.</p>

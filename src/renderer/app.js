@@ -96,6 +96,7 @@ function drawWho() {
       b.replaceChildren(el('label', { htmlFor: 'brain', textContent: 'Brain' }), sel);
     }
   }
+  const title = w.querySelector('.head input'); if (document.activeElement !== title) title.value = a.name;
   w.querySelector('.dot').textContent = a.name[0];
   $('#prompt').placeholder = a.hint; $('#ask-label').textContent = `Give ${a.name} a task`;
 }
@@ -124,11 +125,26 @@ function taskView(t) {
 
 let feedKey = '';
 function drawFeed(jump) {
-  const ts = tasksOf(selected).slice().reverse(), key = selected + ts.map((t) => t.id + t.status + (t.log.at(-1)?.at || '') + t.log.length).join();
+  const ts = tasksOf(selected).slice().reverse(), key = selected + agentOf(selected).name + ts.map((t) => t.id + t.status + (t.log.at(-1)?.at || '') + t.log.length).join();
   if (key === feedKey && !jump) return; feedKey = key;
   const f = $('#feed'), atEnd = f.scrollHeight - f.scrollTop - f.clientHeight < 60, a = agentOf(selected);
   f.replaceChildren(...(ts.length ? ts.map(taskView) : [el('p', { className: 'empty', textContent: `${a.name} has no tasks yet. ${a.hint}, and watch the island.` })]));
   if (atEnd || jump) f.scrollTop = f.scrollHeight;
+}
+
+/** The name boxes in Settings, built fresh each time it opens. */
+function drawNames() {
+  const note = $('#names-note'); note.textContent = 'Click a name and type. It saves when you press Enter or click away.';
+  $('#names').replaceChildren(...active().map((a) => {
+    const box = el('input', { value: a.name, maxLength: 20, autocomplete: 'off', spellcheck: false });
+    box.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); box.blur(); } };
+    box.onchange = async () => {
+      const old = agentOf(a.id).name;
+      try { await window.resort.rename(a.id, box.value); box.value = box.value.trim(); note.textContent = `${old} is now ${box.value}.`; }
+      catch (e) { box.value = old; note.textContent = e.message; }
+    };
+    return el('label', {}, a.job, box);
+  }));
 }
 
 function drawUpdate() {
@@ -200,7 +216,7 @@ async function start() {
   $('#mode-practice').onclick = act(() => window.resort.settings({ mode: 'practice' }));
   $('#mode-live').onclick = act(() => window.resort.settings({ mode: 'live' }));
   $('#open-list').onclick = () => { drawList(); $('#list').showModal(); };
-  $('#open-settings').onclick = () => { $('#key-note').textContent = state.hasKey ? 'A key is saved.' : 'No key saved yet.'; $('#settings').showModal(); };
+  $('#open-settings').onclick = () => { drawNames(); $('#key-note').textContent = state.hasKey ? 'A key is saved.' : 'No key saved yet.'; $('#settings').showModal(); };
   $('#parallel').onchange = act((e) => window.resort.settings({ maxParallel: Number(e.target.value) }));
   $('#model').onchange = act((e) => window.resort.settings({ model: e.target.value }));
   $('#update-pill').onclick = () => $('#open-settings').click();
