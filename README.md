@@ -64,5 +64,5 @@ Edit `src/main/agents.js`. An entry with `active: true` gets a character, a fold
 
 - `npm install`, then `npm start`
 - `npm test` runs all tests. No account is needed.
-- To release: raise the version in `package.json`, commit, and push a tag with the same number, such as `v0.3.1`.
-  GitHub then builds the installer and publishes it.
+- To release: raise the version in `package.json`, push to `main`, then on GitHub open Actions > Release > Run workflow.
+  GitHub builds the installer and publishes it.

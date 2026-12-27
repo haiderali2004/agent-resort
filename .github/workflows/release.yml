@@ -1,9 +1,12 @@
-# Pushing a tag such as v0.3.1 builds the Windows installer and publishes it.
+# Actions > Release > Run workflow builds the Windows installer and publishes the version in package.json.
+# Pushing a matching tag such as v0.3.1 does the same.
 # Installed apps see it the next time they check for updates.
 name: Release
 on:
+  workflow_dispatch:
   push:
     tags: ['v*']
+concurrency: release
 permissions:
   contents: write
 jobs:
@@ -16,7 +19,17 @@ jobs:
         with:
           node-version: 22
           cache: npm
+      - name: This version must not be published yet
+        if: github.event_name == 'workflow_dispatch'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$GITHUB_REF_NAME" = "${{ github.event.repository.default_branch }}" || { echo "::error::Run this from the main branch."; exit 1; }
+          v="v$(node -p "require('./package.json').version")"
+          if gh release view "$v" >/dev/null 2>&1; then echo "::error::$v is already published. Raise the version in package.json first."; exit 1; fi
       - name: Tag must match the version in package.json
+        if: github.event_name == 'push'
         shell: bash
         run: test "v$(node -p "require('./package.json').version")" = "$GITHUB_REF_NAME"
       - run: npm ci

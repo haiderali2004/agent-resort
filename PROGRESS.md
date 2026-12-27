@@ -30,7 +30,7 @@ Last updated: 2026-12-27
 - Speed on a real graphics card or a weak PC
 
 ## Left to do
-0. Create the public GitHub repo, push, tag v0.3.0, install that release, then prove an update with v0.3.1
+0. Repo is live. Publish v0.3.0 (Actions > Release > Run workflow), install that release, then prove an update with v0.3.1
 1. Run Live on the owner's PC and fix what shows up
 2. Next agents: Bug hunter, Scout, Reporter (Claude Code alone is enough)
 3. Boss agent that splits a goal between the others
