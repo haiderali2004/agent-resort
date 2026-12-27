@@ -12,12 +12,13 @@ const { MAX_CUSTOM, PRESETS, cleanDef, toAgent } = require('./custom');
 
 const MAX_LOG = 300;
 const MAX_TASKS = 200;
+const MAX_PICTURES = 8; // per task, so one unclear request cannot use up the day
 const MAX_HANDOUTS = 12; // jobs one instruction may give out, so a confused plan cannot burn through the limits
 const ACTIVE = new Set(['queued', 'running', 'waiting']);
 
 // Which place on the island a tool belongs to.
 function stationForTool(tool) {
-  if (['Write', 'Edit', 'NotebookEdit'].includes(tool)) return 'workshop';
+  if (['Write', 'Edit', 'NotebookEdit', 'mcp__resort__make_image'].includes(tool)) return 'workshop';
   if (['Read', 'Glob', 'Grep', 'WebSearch', 'WebFetch'].includes(tool)) return 'library';
   if (/^(Bash|PowerShell|KillShell|BashOutput|TaskOutput|TaskStop)$/.test(tool)) return 'engine';
   return 'gazebo';
@@ -36,6 +37,7 @@ function describeTool(tool, input = {}) {
     case 'WebSearch': return `Searching the web: ${cut(input.query, 60)}`;
     case 'WebFetch': return `Reading ${cut(input.url, 60)}`;
     case 'Bash': case 'PowerShell': return `Running ${cut(input.command, 70)}`;
+    case 'mcp__resort__make_image': return `Painting: ${cut(input.prompt, 60)}`;
     case 'mcp__resort__ask_agents': return 'Giving out work';
     default: return `Using ${tool}`;
   }
@@ -124,6 +126,7 @@ class Engine extends EventEmitter {
       canAdd: this.custom.length < MAX_CUSTOM,
       tasks,
       settings: this.settings,
+      imagesReady: this.hasKey('cloudflare'),
       services: Object.entries(PROVIDERS).map(([id, p]) => ({ id, label: p.label, models: p.models, hasKey: this.hasKey(id) })),
       notes: this.notes,
       workspace: this.workspace,
@@ -178,7 +181,7 @@ class Engine extends EventEmitter {
   editAgent(agentId, form, brain) {
     const a = this.agent(agentId), i = this.custom.findIndex((c) => c.id === agentId);
     if (i < 0) throw new Error('Only agents you added can be edited.');
-    const old = this.custom[i], def = cleanDef({ ...form, readAll: old.readAll, lead: old.lead, keeper: old.keeper, preset: old.preset, hint: old.hint }, agentId);
+    const old = this.custom[i], def = cleanDef({ ...form, readAll: old.readAll, lead: old.lead, keeper: old.keeper, images: old.images, preset: old.preset, hint: old.hint }, agentId);
     this._nameFree(def.name, agentId);
     this.custom[i] = def; delete this.names[agentId];
     Object.assign(a, toAgent(def));
@@ -248,6 +251,7 @@ class Engine extends EventEmitter {
     const { brain, name } = this.agent(agentId);
     prompt = String(prompt || '').trim();
     if (!prompt) throw new Error('The task is empty');
+    if (mode === 'live' && this.agent(agentId).images && !this.hasKey('cloudflare')) throw new Error(`${name} needs your Cloudflare details first. Add them in Settings.`);
     if (mode === 'live' && brain.provider !== 'claude' && !this.hasKey(brain.provider)) throw new Error(`${name} needs a ${PROVIDERS[brain.provider].label} key first. Add it in Settings.`);
     const task = { id: randomUUID(), agentId, prompt, brain: { ...brain }, mode, status: 'queued', createdAt: Date.now(), log: [], files: [], ...extra };
     this.tasks.unshift(task);
@@ -263,7 +267,7 @@ class Engine extends EventEmitter {
   _team() {
     return this.active().filter((a) => !a.lead).map((a) => ({
       name: a.name, job: a.job,
-      can: ['write files', a.tools.includes('WebSearch') && a.brain.provider === 'claude' && 'search the web', a.tools.includes('Bash') && a.brain.provider === 'claude' && 'run commands'].filter(Boolean).join(', '),
+      can: ['write files', a.images && 'make pictures', a.tools.includes('WebSearch') && a.brain.provider === 'claude' && 'search the web', a.tools.includes('Bash') && a.brain.provider === 'claude' && 'run commands'].filter(Boolean).join(', '),
     }));
   }
 
@@ -399,6 +403,16 @@ class Engine extends EventEmitter {
       },
       team: () => this._team(),
       handOut: (jobs) => this._handOut(task, jobs, ctrl.signal),
+      /** Save a finished picture under a free name in the agent's own folder. Returns that name. */
+      canPaint: () => { task.pictures = (task.pictures || 0) + 1; return task.pictures <= MAX_PICTURES ? null : `This task already made ${MAX_PICTURES} pictures, which is the most for one task.`; },
+      savePicture: (name, { data, ext }) => {
+        const clean = String(name || 'picture').toLowerCase().replace(/\.[a-z0-9]{1,4}$/, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 50) || 'picture';
+        fs.mkdirSync(cwd, { recursive: true });
+        for (let i = 1; ; i++) {
+          const file = `${clean}${i > 1 ? `-${i}` : ''}.${ext}`;
+          try { fs.writeFileSync(path.join(cwd, file), data, { flag: 'wx' }); return file; } catch (e) { if (e.code !== 'EEXIST') throw e; }
+        }
+      },
       problem: (text) => { this._log(task, 'problem', text); this._changed(); },
       session: (id) => { if (task.mode === 'live') this.sessions[sessionKey] = id; },
       forgetSession: () => { delete this.sessions[sessionKey]; },
@@ -479,7 +493,7 @@ function changedFiles(root, since, limit = 40) {
       const p = path.join(dir, e.name);
       if (e.isDirectory()) walk(p, depth + 1);
       else if (e.isFile()) {
-        try { const m = fs.statSync(p).mtimeMs; if (m >= since - 1000) out.push({ path: path.relative(root, p), m }); } catch {}
+        try { const m = fs.statSync(p).mtimeMs; if (m >= since - 20) out.push({ path: path.relative(root, p), m }); } catch {}
       }
     }
   };

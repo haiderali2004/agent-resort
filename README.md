@@ -72,6 +72,17 @@ Add him from **Add agent**. Tell him what you want and, if you like, who should 
 - One instruction can give out 12 jobs at most. Every job uses that agent's own model and limits.
 - Helpers still ask you before running a command. Stopping him stops the work he gave out.
 
+## The Image maker
+
+1. At dash.cloudflare.com open Workers AI > Use REST API, make a token, and copy the Account ID
+2. In the app: Settings > Cloudflare, for pictures
+3. Add the Image maker from **Add agent** and describe a picture
+
+- Shapes: square, portrait (4:5), pin (2:3), story (9:16) and wide (16:9)
+- Stay on Cloudflare's free plan: past the daily allowance it gives an error, not a bill. On their paid plan, extra pictures cost money.
+- 8 pictures per task at most. The model is FLUX.2 klein 4B, which writes text badly, so add words afterwards.
+- On a free brain she cannot see her own pictures. Switch her to Claude if you want them checked.
+
 ## The Log keeper
 
 Once he is on the island, the app saves every agent's log to his folder: one file per task and an `index.md`.

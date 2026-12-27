@@ -10,6 +10,7 @@ let state, world, selected, drafts = {}, openLogs = new Set(), tags = new Map(),
 let freeModels = null;
 async function loadFree() { if (freeModels || !state.services.find((s) => s.id === 'openrouter').hasKey) return; try { freeModels = await window.resort.freeModels(); drawWho(); } catch { /* offline: the automatic choice still works */ } }
 
+const thumbs = new Map();
 let toastTimer;
 function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('on'), 6000); }
 const act = (fn) => async (...a) => { try { return await fn(...a); } catch (e) { toast(e.message); return undefined; } };
@@ -124,6 +125,13 @@ function taskView(t) {
   const log = () => el('ul', { className: 'log' }, ...t.log.map((l) => el('li', { className: l.kind, textContent: l.text })));
   if (t.result) box.append(el('p', { className: 'result', textContent: t.result }));
   if (t.error) box.append(el('p', { className: 'result bad', textContent: t.error }));
+  const pics = LIVE.has(t.status) ? [] : (t.files || []).filter((f) => /\.(png|jpe?g)$/i.test(f)).slice(0, 8);
+  if (pics.length) box.append(el('div', { className: 'pics' }, ...pics.map((f) => {
+    const b = el('button', { title: `Open ${f}`, onclick: act(() => window.resort.openFile(t.agentId, f)) }), img = el('img', { alt: f }); b.append(img);
+    const key = `${t.agentId}/${f}/${t.endedAt}`, show = (src) => { if (src) img.src = src; else b.remove(); };
+    if (thumbs.has(key)) show(thumbs.get(key)); else window.resort.thumb(t.agentId, f).catch(() => null).then((src) => { thumbs.set(key, src); show(src); });
+    return b;
+  })));
   if (t.files?.length) box.append(el('div', { className: 'files' }, ...t.files.map((f) => el('button', { textContent: f, title: 'Open this file', onclick: act(() => window.resort.openFile(t.agentId, f)) }))));
   if (live) box.append(log());
   else if (t.log.length) {
@@ -157,10 +165,24 @@ function drawNames() {
   }));
 }
 
+function cloudflareBox() {
+  const mk = (id, label, type) => { const i = el('input', { id, type, autocomplete: 'off', spellcheck: false, placeholder: label }); i.setAttribute('aria-label', `Cloudflare ${label}`); return i; };
+  const account = mk('cf-account', 'Account ID', 'text'), token = mk('cf-token', 'API token', 'password');
+  const note = el('p', { className: 'hint', id: 'cf-note', textContent: state.imagesReady ? 'Saved.' : 'Both are on the Workers AI page at dash.cloudflare.com, under Use REST API.' }); note.setAttribute('aria-live', 'polite');
+  const save = el('button', { className: 'go', id: 'cf-save', textContent: 'Save' }), remove = el('button', { textContent: 'Remove', hidden: !state.imagesReady });
+  save.onclick = async () => {
+    save.disabled = true; note.textContent = 'Checking...';
+    try { note.textContent = (await window.resort.saveCloudflare(account.value, token.value)).note; account.value = token.value = ''; remove.hidden = false; } catch (e) { note.textContent = e.message; }
+    save.disabled = false;
+  };
+  remove.onclick = async () => { try { await window.resort.removeKey('cloudflare'); note.textContent = 'Removed.'; remove.hidden = true; } catch (e) { note.textContent = e.message; } };
+  return [el('label', { htmlFor: 'cf-account', textContent: 'Cloudflare, for pictures' }), el('div', { className: 'cf' }, account, token), el('div', { className: 'row' }, save, remove), note];
+}
+
 const KEY_PAGE = { zai: 'z.ai/manage-apikey/apikey-list', openrouter: 'openrouter.ai/settings/keys' };
 /** One key box per free service, built fresh each time Settings opens. */
 function drawKeys() {
-  $('#keys').replaceChildren(...state.services.flatMap((s) => {
+  $('#keys').replaceChildren(...cloudflareBox(), ...state.services.flatMap((s) => {
     const id = `key-${s.id}`, box = el('input', { id, type: 'password', autocomplete: 'off', spellcheck: false, placeholder: 'Paste the key here' });
     const note = el('p', { className: 'hint', textContent: s.hasKey ? 'A key is saved.' : `Make a free key at ${KEY_PAGE[s.id]}` }); note.setAttribute('aria-live', 'polite');
     const remove = el('button', { textContent: 'Remove', hidden: !s.hasKey }), save = el('button', { className: 'go', textContent: 'Save key' });

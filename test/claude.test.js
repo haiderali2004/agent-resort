@@ -33,12 +33,13 @@ function fakeApi(reply) {
   return new Promise((r) => server.listen(0, '127.0.0.1', () => r({ server, seen, all, url: `http://127.0.0.1:${server.address().port}` })));
 }
 
+const painted = [], PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
 async function setup(reply) {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'resort-live-')));
   const api = await fakeApi((j, n) => reply(j, n, dir));
   const env = { ANTHROPIC_BASE_URL: api.url, ANTHROPIC_API_KEY: 'fake', ANTHROPIC_AUTH_TOKEN: undefined, CLAUDE_CODE_OAUTH_TOKEN: undefined, CLAUDE_CONFIG_DIR: path.join(dir, 'cfg'),
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1', NO_PROXY: '127.0.0.1', no_proxy: '127.0.0.1', CLAUDE_CODE_MAX_RETRIES: '0' };
-  const e = new Engine({ agents, dataFile: path.join(dir, 'd.json'), workspace: path.join(dir, 'w'), runners: { live: createClaudeRunner({ env, getKey: (id) => `${id}-test-key-123456`, serviceBase: { openrouter: api.url, zai: api.url }, serviceDir: (id) => path.join(dir, id) }) } });
+  const e = new Engine({ agents, dataFile: path.join(dir, 'd.json'), workspace: path.join(dir, 'w'), runners: { live: createClaudeRunner({ env, paint: async (o) => { painted.push(o); if (/fail/.test(o.prompt)) throw new Error('Today is used up'); return { data: PNG, ext: 'png', width: 1024, height: 1024 }; }, getKey: (id) => `${id}-test-key-123456`, serviceBase: { openrouter: api.url, zai: api.url }, serviceDir: (id) => path.join(dir, id) }) } });
   e.setSettings({ mode: 'live' });
   return { dir, api, e };
 }
@@ -131,5 +132,22 @@ test('live instructor: Claude Code really calls the other agents and gets their 
     assert.equal(t.status, 'done', t.error); assert.equal(t.result, 'Iris wrote it.');
     assert.match(answer, /Iris \(Prompt engineer\) finished/); assert.match(answer, /a red barber chair/); assert.match(answer, /Leo \(Free helper\) finished/);
     assert.equal(e.approvals.size, 0);
+  } finally { e.close(); api.server.close(); }
+});
+
+test('live image maker: Claude Code makes a picture, sees it on Claude, and reports a failure', { timeout: 120000 }, async () => {
+  const last = [];
+  const { dir, api, e } = await setup((j) => {
+    const msgs = JSON.stringify(j.messages); last.push(msgs);
+    if (/tool_result/.test(JSON.stringify(j.messages.at(-1)))) return { type: 'text', text: 'Here is chair.png' };
+    return { type: 'tool_use', name: 'mcp__resort__make_image', input: { prompt: /second/.test(msgs) ? 'fail' : 'a red barber chair', shape: 'square', file_name: 'chair' } };
+  });
+  try {
+    const id = e.addPreset('images'); e.setBrain(id, { provider: 'claude' });
+    const run = async (p) => { const i = e.submit(id, p), t = e.tasks.find((x) => x.id === i); await until(() => !['queued', 'running', 'waiting'].includes(t.status)); assert.equal(t.status, 'done', t.error); return t; };
+    const t = await run('a chair'); assert.deepEqual(t.files, ['chair.png']); assert.ok(fs.readFileSync(path.join(dir, 'w', id, 'chair.png')).equals(PNG));
+    assert.equal(painted[0].prompt, 'a red barber chair'); assert.match(last.at(-1), /"type":"image"/); assert.equal(e.approvals.size, 0);
+    e.setBrain(id, { provider: 'zai', model: 'glm-4.7-flash' }); last.length = 0; await run('another chair'); assert.ok(!/"type":"image"/.test(last.at(-1))); assert.match(last.at(-1), /unchecked/);
+    const bad = await run('second one'); assert.deepEqual(bad.files, []); assert.match(last.at(-1), /Today is used up/);
   } finally { e.close(); api.server.close(); }
 });

@@ -37,6 +37,7 @@ module.exports = [
   // Waiting list.
   { id: 'boss', job: 'Instructor', covers: 'Boss that directs, CEO who answers to you', needs: 'click', note: 'You tell him what you want. He gives the work to the other agents and passes results between them.' },
   { id: 'logs', job: 'Log keeper', needs: 'click', note: 'His drones collect every agent\'s log into one folder, without using any AI. Ask him what happened and when.' },
+  { id: 'images', job: 'Image maker', covers: 'Image generation', needs: 'click', free: true, note: 'Makes pictures for posts, pins, stories and banners. Add your free Cloudflare details in Settings first.' },
   { id: 'clients', job: 'Client finder', needs: 'click', note: 'Finds local businesses with no website or a weak one, and drafts a message for each.' },
   { id: 'listings', job: 'Product listing writer', needs: 'click', free: true, note: 'Writes titles, descriptions, FAQ and tags for digital products.' },
   { id: 'clips', job: 'Clip planner', needs: 'click', free: true, note: 'Picks the best moments from a transcript, with hooks and captions.' },
@@ -50,7 +51,6 @@ module.exports = [
   { id: 'maths', job: 'Calculator', covers: 'Math calculator, simulation runner, time management', needs: 'click', note: 'Writes and runs real code for the numbers instead of guessing them.' },
   { id: 'editor', job: 'Video editor', covers: 'Video editor, clipping, audio analyser', needs: 'claude', note: 'Uses FFmpeg and speech-to-text on your PC.' },
   { id: 'files', job: 'File organiser', covers: 'Files organiser, HDD and RAM access', needs: 'guard', note: 'Must only move files, never delete, and always have an undo list.' },
-  { id: 'images', job: 'Image maker', covers: 'Image generation', needs: 'service', note: 'Claude does not generate photos, so this needs an image service.' },
   { id: 'video', job: 'Video maker', covers: 'Video generation', needs: 'service', note: 'Needs a video service. This is the most expensive one to run.' },
   { id: 'models', job: '3D modeller', covers: '3D models', needs: 'service', note: 'Simple shapes can be coded. Detailed models need a 3D service.' },
   { id: 'poster', job: 'Auto-poster', covers: 'Social media poster', needs: 'service', note: 'Needs approved access from each platform. Takes over where the post maker stops.' },

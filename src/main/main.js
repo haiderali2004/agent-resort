@@ -1,9 +1,10 @@
 'use strict';
-const { app, BrowserWindow, ipcMain, shell, Notification, session, clipboard } = require('electron');
+const { app, BrowserWindow, ipcMain, shell, Notification, session, clipboard, nativeImage } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { Engine } = require('./engine');
 const { KeyStore } = require('./key-store');
+const { paint, checkCloudflare, accountOk, tokenOk } = require('./images');
 const { PROVIDERS, provider, checkKey } = require('./providers');
 const { createClaudeRunner } = require('./claude-runner');
 const { isInside } = require('./inside');
@@ -40,12 +41,15 @@ app.whenReady().then(() => {
     keys[id] = new KeyStore(inData(`${id}.key`), p.label, { allowPlain: TEST });
     serviceBase[id] = (TEST && process.env.AGENT_RESORT_SERVICE) || p.base;
   }
+  keys.cloudflare = new KeyStore(inData('cloudflare.key'), 'Cloudflare', { allowPlain: TEST });
+  const cloudBase = (TEST && process.env.AGENT_RESORT_SERVICE) || undefined;
+  const paintWithKey = (o) => { const saved = keys.cloudflare.get(); if (!saved) throw new Error('The Cloudflare details are missing. The user can add them in Settings.'); return paint({ ...o, ...JSON.parse(saved), base: cloudBase }); };
   engine = new Engine({
     hasKey: (id) => keys[id].has(),
     agents: require('./agents'),
     dataFile: path.join(app.getPath('userData'), 'resort.json'),
     workspace: home ? path.join(home, 'workspace') : path.join(app.getPath('documents'), 'Agent Resort'),
-    runners: { practice: createPracticeRunner({ stepMs: Number(process.env.AGENT_RESORT_STEP) || 4500 }), live: createClaudeRunner({ findProgram: () => (app.isPackaged ? findClaude() : undefined), getKey: (id) => keys[id].get(), serviceBase, serviceDir: (id) => inData(`${id}-sessions`) }) },
+    runners: { practice: createPracticeRunner({ stepMs: Number(process.env.AGENT_RESORT_STEP) || 4500 }), live: createClaudeRunner({ paint: paintWithKey, findProgram: () => (app.isPackaged ? findClaude() : undefined), getKey: (id) => keys[id].get(), serviceBase, serviceDir: (id) => inData(`${id}-sessions`) }) },
   });
 
   // Only an installer made for a GitHub release carries an update address.
@@ -101,7 +105,24 @@ app.whenReady().then(() => {
     keys[id].set(key); engine.emit('change');
     return checked;
   });
-  handle('remove-key', (id) => { provider(id); keys[id].clear(); engine.emit('change'); });
+  handle('save-cloudflare', async (account, token) => {
+    account = String(account || '').trim(); token = String(token || '').trim();
+    if (accountOk(token) && !accountOk(account)) [account, token] = [token, account]; // pasted the wrong way round
+    if (!accountOk(account)) throw new Error('The Account ID should be 32 letters and numbers.');
+    if (!tokenOk(token)) throw new Error('That does not look like an API token.');
+    const checked = await checkCloudflare({ account, token, base: cloudBase });
+    keys.cloudflare.set(JSON.stringify({ account, token })); engine.emit('change');
+    return checked;
+  });
+  // A small preview for the task list. Only pictures inside the agent's own folder.
+  handle('thumb', (agentId, rel) => {
+    engine.agent(agentId);
+    const root = engine.cwd(agentId), full = path.resolve(root, String(rel));
+    if (!isInside(root, full) || !/\.(png|jpe?g)$/i.test(full)) return null;
+    const img = nativeImage.createFromPath(full);
+    return img.isEmpty() ? null : `data:image/jpeg;base64,${img.resize({ width: 460, quality: 'good' }).toJPEG(82).toString('base64')}`;
+  });
+  handle('remove-key', (id) => { if (id !== 'cloudflare') provider(id); keys[id].clear(); engine.emit('change'); });
   // Arena: copy the text and open the site. The person pastes and sends it; nothing is automated there.
   handle('arena', async (text) => {
     clipboard.writeText(String(text));

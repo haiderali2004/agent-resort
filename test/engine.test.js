@@ -205,12 +205,12 @@ test('add, edit and remove an agent; it survives a restart and keeps its files',
 
 test('ready-made agents: all work, none twice, and the island has a limit', () => {
   const { e } = make(); const ids = agents.filter((a) => a.needs === 'click').map((a) => a.id);
-  assert.equal(ids.length, 13);
+  assert.equal(ids.length, 14);
   for (const id of ids) { const one = make().e, a = one.agent(one.addPreset(id)); assert.equal(a.brain.provider === 'zai', !!agents.find((x) => x.id === id).free); assert.ok(a.brain.provider === 'claude' || !(a.web || a.commands)); }
   for (const id of ids) e.addPreset(id);
   assert.throws(() => e.addPreset('bugs'), /already/); assert.throws(() => e.addPreset('trading'), /not ready/); assert.throws(() => e.addPreset('constructor'), /not ready/);
   const f = { job: 'x', role: 'You do something.', color: '#5fa8e0', hat: 'cap' };
-  for (let i = 0; i < 7; i++) e.addAgent({ ...f, name: 'Agent ' + i });
+  for (let i = 0; i < 6; i++) e.addAgent({ ...f, name: 'Agent ' + i });
   assert.throws(() => e.addAgent({ ...f, name: 'C' }), /full/);
   assert.equal(new Set(e.active().map((a) => a.name)).size, 24);
 });
@@ -288,4 +288,36 @@ test('the log keeper: gets old and new logs, live ones too, and never his own', 
   assert.equal(e.pickups.at(-1).n, n); assert.deepEqual(task(e, c).files, []); assert.ok(!/what failed/.test(index()));
   fs.rmSync(path.join(root, 'logs'), { recursive: true }); fs.writeFileSync(path.join(root, 'logs'), 'in the way');
   const d = e.submit('web', 'still fine'); await until(() => task(e, d).status === 'done');
+});
+
+const JPG = Buffer.from('/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AVN//2Q==', 'base64');
+test('pictures: right request, clear errors, and only one model', async () => {
+  const { paint, checkCloudflare, SHAPES, accountOk } = require('../src/main/images');
+  for (const s of Object.values(SHAPES)) { assert.ok(s.width * s.height <= 1024 * 1024); assert.equal(s.width % 16 + s.height % 16, 0); }
+  let mode = 'ok', hits = 0, got;
+  const server = require('http').createServer((q, r) => { let b = ''; q.on('data', (d) => (b += d.toString('latin1'))).on('end', () => {
+    hits++; got = { url: q.url, auth: q.headers.authorization, type: q.headers['content-type'], b }; r.setHeader('content-type', 'application/json');
+    const bad = (s, code, message) => { r.statusCode = s; r.end(JSON.stringify({ success: false, errors: [{ code, message }], result: null })); };
+    if (mode === 'quota') return bad(429, 3036, 'you have used up your daily free allocation'); if (mode === 'paid') return bad(403, 5035, 'x');
+    if (mode === 'busy' && hits === 1) return bad(429, 3040, 'capacity'); if (mode === 'token') return bad(401, 10000, 'Authentication error'); if (mode === 'junk') return r.end('{"success":true,"result":{"image":"aGVsbG8="}}');
+    r.end(JSON.stringify({ success: true, result: { image: JPG.toString('base64') } })); }); });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const o = { account: 'a'.repeat(32), token: 't'.repeat(40), base: `http://127.0.0.1:${server.address().port}`, prompt: 'a red chair', shape: 'pin', waitMs: 5 };
+  const pic = await paint(o); assert.equal(pic.ext, 'jpg'); assert.deepEqual([pic.width, pic.height], [832, 1248]);
+  assert.match(got.url, /^\/accounts\/a{32}\/ai\/run\/@cf\/black-forest-labs\/flux-2-klein-4b$/); assert.match(got.type, /multipart\/form-data/); assert.match(got.b, /name="width"\r\n\r\n832/); assert.equal(got.auth, `Bearer ${o.token}`);
+  mode = 'busy'; hits = 0; await paint(o); assert.equal(hits, 2);
+  mode = 'quota'; hits = 0; await assert.rejects(paint(o), /free Cloudflare allowance is used up/); assert.equal(hits, 1);
+  mode = 'paid'; await assert.rejects(paint(o), /Do not upgrade/); mode = 'junk'; await assert.rejects(paint(o), /not with a picture/);
+  mode = 'token'; await assert.rejects(checkCloudflare(o), /not saved/); mode = 'ok'; assert.equal((await checkCloudflare(o)).ok, true); assert.match(got.url, /models\/search/);
+  server.close(); assert.equal((await checkCloudflare(o)).ok, false); assert.equal(accountOk('xyz'), false);
+});
+
+test('image maker needs its key in live mode, names files safely and never overwrites', async () => {
+  let names, over;
+  const { e, dir } = make(undefined, async ({ on }) => { names = ['../../Red Chair!.png', 'red chair', ''].map((n) => on.savePicture(n, { data: JPG, ext: 'jpg' })); for (let i = 0; i < 9; i++) over = on.canPaint(); return { text: 'ok' }; });
+  const id = e.addPreset('images'); e.hasKey = (k) => k !== 'cloudflare'; e.setSettings({ mode: 'live' });
+  assert.throws(() => e.submit(id, 'x'), /Cloudflare details/); e.hasKey = () => true;
+  const t = e.submit(id, 'x'); await until(() => task(e, t).status === 'done');
+  assert.deepEqual(names, ['red-chair.jpg', 'red-chair-2.jpg', 'picture.jpg']); assert.match(over, /8 pictures/); assert.equal(task(e, t).files.length, 3);
+  assert.match(e._team().find((a) => a.name === 'Layla').can, /make pictures/); assert.ok(!fs.existsSync(path.join(dir, 'Red Chair!.png')));
 });

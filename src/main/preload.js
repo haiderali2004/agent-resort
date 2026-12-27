@@ -23,6 +23,8 @@ contextBridge.exposeInMainWorld('resort', {
   brain: (agentId, brain) => call('brain', agentId, brain),
   freeModels: () => call('free-models'),
   saveKey: (service, key) => call('save-key', service, key),
+  saveCloudflare: (account, token) => call('save-cloudflare', account, token),
+  thumb: (agentId, rel) => call('thumb', agentId, rel),
   removeKey: (service) => call('remove-key', service),
   arena: (text) => call('arena', text),
   newConversation: (agentId) => call('new-conversation', agentId),
