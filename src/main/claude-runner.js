@@ -2,6 +2,7 @@
 // Live mode: runs one task on Claude Code through the Claude Agent SDK.
 const fs = require('fs');
 const path = require('path');
+const { provider, providerEnv, providerError } = require('./providers');
 
 /** True when `target` really sits inside `root`, following symlinks of whatever already exists. */
 function isInside(root, target) {
@@ -41,34 +42,6 @@ function detailFor(tool, input) {
   return JSON.stringify(input, null, 2).slice(0, 2000);
 }
 
-const OPENROUTER = 'https://openrouter.ai/api';
-
-/**
- * Settings that send Claude Code to OpenRouter instead of Anthropic. Every model slot is set, because
- * Claude Code also makes small background calls and those would otherwise ask for a paid model.
- */
-function openrouterEnv({ key, model, base = OPENROUTER, configDir }) {
-  const env = {
-    ANTHROPIC_BASE_URL: base, ANTHROPIC_AUTH_TOKEN: key, ANTHROPIC_API_KEY: '', CLAUDE_CODE_OAUTH_TOKEN: undefined,
-    ANTHROPIC_MODEL: model, ANTHROPIC_SMALL_FAST_MODEL: model, CLAUDE_CODE_SUBAGENT_MODEL: model,
-    CLAUDE_CONFIG_DIR: configDir, // keeps the user's own Claude sign-in completely out of these runs
-    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1', CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS: '1',
-    CLAUDE_CODE_MAX_RETRIES: '2', // failed tries count toward the free daily limit
-  };
-  for (const n of ['FABLE', 'OPUS', 'SONNET', 'HAIKU']) env[`ANTHROPIC_DEFAULT_${n}_MODEL`] = model;
-  return env;
-}
-
-function openrouterError(text) {
-  const raw = ` (${text.slice(0, 200)})`;
-  if (/\b429\b|rate.?limit/i.test(text)) return 'The free limit was reached. OpenRouter allows 20 requests a minute and a set number a day (50 without buying credit). Wait a little, then press Try again.' + raw;
-  if (/\b402\b|insufficient|negative balance/i.test(text)) return 'OpenRouter says the account balance is below zero, which also blocks free models.' + raw;
-  if (/data policy|privacy/i.test(text)) return 'Your OpenRouter privacy settings block this free model. Check openrouter.ai/settings/privacy.' + raw;
-  if (/\b401\b|\b403\b|api key|authenticat|login/i.test(text)) return 'OpenRouter did not accept the key. Save it again in Settings.' + raw;
-  if (/\b404\b|no endpoints|model.*(not|exist)/i.test(text)) return 'This free model is not available now. Pick another one under the agent\'s name.' + raw;
-  return text;
-}
-
 function friendlyError(text) {
   if (/login|api key|authenticat|401|oauth/i.test(text)) {
     return `Claude Code is not signed in on this computer. Open a terminal, run "claude", sign in, then try again. (${text.slice(0, 200)})`;
@@ -76,13 +49,13 @@ function friendlyError(text) {
   return text;
 }
 
-function createClaudeRunner({ env, maxTurns = 80, getKey = () => '', findProgram = () => undefined, openrouterBase, openrouterDir } = {}) {
+function createClaudeRunner({ env, maxTurns = 80, getKey = () => '', findProgram = () => undefined, serviceBase = {}, serviceDir = () => undefined } = {}) {
   return async function run({ agent, notes, task, cwd, sessionId, model, brain, controller, on }) {
     const { query } = await import('@anthropic-ai/claude-agent-sdk');
 
-    const free = brain?.provider === 'openrouter';
-    const key = free ? getKey() : '';
-    if (free && !key) throw new Error('The OpenRouter key is missing. Add it in Settings.');
+    const free = brain && brain.provider !== 'claude' ? brain.provider : null; // the free service's id, if any
+    const key = free ? getKey(free) : '';
+    if (free && !key) throw new Error(`The ${provider(free).label} key is missing. Add it in Settings.`);
     const role = `Your name is ${agent.name}. ${agent.role}\n\nWork only in the current folder. Finish with a short, plain summary of what you made and which file to open first.${notes ? `\n\nStanding notes from the user:\n${notes}` : ''}`;
     // Free models vary a lot, so they never get commands. Web search is run by Anthropic and does not exist there.
     const tools = free ? agent.tools.filter((t) => ['Read', 'Write', 'Edit', 'Glob', 'Grep'].includes(t)) : agent.tools;
@@ -109,7 +82,7 @@ function createClaudeRunner({ env, maxTurns = 80, getKey = () => '', findProgram
           permissionMode: 'default',
           settingSources: [], // the user's own allow-rules must not skip this app's approvals
           strictMcpConfig: true,
-          env: { ...process.env, ...env, ...(free && openrouterEnv({ key, model, base: openrouterBase, configDir: openrouterDir })) },
+          env: { ...process.env, ...env, ...(free && providerEnv({ id: free, key, model, base: serviceBase[free], configDir: serviceDir(free) })) },
           stderr: (d) => { stderr = (stderr + d).slice(-4000); },
           canUseTool: async (tool, input) => {
             if (autoAllowed(tool, input, cwd)) return { behavior: 'allow', updatedInput: input };
@@ -160,9 +133,9 @@ function createClaudeRunner({ env, maxTurns = 80, getKey = () => '', findProgram
         on.problem('The earlier conversation is gone, so this started a new one.');
         return attempt(undefined);
       }
-      throw new Error((free ? openrouterError(e.message) : friendlyError(e.message)).replaceAll(key || '\0', '[key]'));
+      throw new Error((free ? providerError(free, e.message) : friendlyError(e.message)).replaceAll(key || '\0', '[key]'));
     }
   };
 }
 
-module.exports = { openrouterEnv, openrouterError, OPENROUTER, createClaudeRunner, autoAllowed, isInside, friendlyError };
+module.exports = { createClaudeRunner, autoAllowed, isInside, friendlyError };

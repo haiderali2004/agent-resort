@@ -103,16 +103,19 @@ test('files are free only inside the agent folder', () => {
 
 test('brains: only free models, Nova stays on Claude, choice survives a restart, no key no run', () => {
   const { e, dir } = make();
-  assert.deepEqual(e.agent('helper').brain, { provider: 'openrouter', model: 'openrouter/free' });
+  assert.deepEqual(e.agent('helper').brain, { provider: 'zai', model: 'glm-4.7-flash' });
   assert.deepEqual(e.agent('web').brain, { provider: 'claude' });
   assert.throws(() => e.setBrain('helper', { provider: 'openrouter', model: 'openai/gpt-5' }), /Only free/);
   assert.throws(() => e.setBrain('helper', { provider: 'openrouter', model: 'a/b:free/../../x' }), /Only free/);
+  for (const model of ['glm-5.3-flash', 'glm-4.7', 'glm-4.7-flashx', 'GLM-4.7-Flash', '', undefined]) assert.throws(() => e.setBrain('helper', { provider: 'zai', model }), /Only free/);
+  for (const provider of ['constructor', 'nope', undefined]) assert.throws(() => e.setBrain('helper', { provider, model: 'glm-4.7-flash' }), /Only free/);
   assert.throws(() => e.setBrain('research', { provider: 'openrouter', model: 'openrouter/free' }), /web search/);
   e.setBrain('posts', { provider: 'openrouter', model: 'qwen/qwen3-coder:free' });
   const { e: e2 } = make(dir);
   assert.equal(e2.agent('posts').brain.model, 'qwen/qwen3-coder:free');
-  e2.hasKey = () => false; e2.setSettings({ mode: 'live' });
+  e2.hasKey = (id) => id === 'zai'; e2.setSettings({ mode: 'live' });
   assert.throws(() => e2.submit('posts', 'x'), /OpenRouter key/);
+  e2.hasKey = () => false; assert.throws(() => e2.submit('helper', 'x'), /Z\.ai key/);
   assert.equal(e2.tasks.length, 0);
 });
 
@@ -152,4 +155,30 @@ test('updates: check, download, refuse while busy, install; quiet failures stay 
   await u.download(); assert.equal(u.state.status, 'ready');
   assert.throws(() => u.install(), /Zara is still working/); busy = null; u.install(); assert.equal(installed, 1);
   assert.equal(new Updater({ auto: null, version: '1', busy }).state.status, 'off');
+});
+
+test('service errors are explained, and a refused key is never kept', async () => {
+  const { providerError, checkKey, PROVIDERS } = require('../src/main/providers');
+  const z = (t) => providerError('zai', t);
+  assert.match(z('API Error: 429 {"error":{"code":"1113","message":"Insufficient balance or no resource package. Please recharge."}}'), /do not add money/);
+  assert.match(z('API Error: 429 {"error":{"code":"1302","message":"Rate limit reached for requests"}}'), /busy/);
+  assert.match(z('API Error: 400 {"error":{"code":"1211","message":"Unknown Model"}}'), /other one/);
+  assert.match(z('API Error: 401 token expired'), /did not accept the key/);
+  assert.equal(z('something else'), 'something else');
+  const server = require('http').createServer((q, r) => {
+    const k = q.headers.authorization; r.setHeader('content-type', 'application/json');
+    if (k.includes('good')) return r.end('{"type":"message","content":[]}');
+    if (k.includes('soft')) return r.end('{"code":401,"msg":"token expired","success":false}'); // an error dressed as 200
+    if (k.includes('poor')) { r.statusCode = 429; return r.end('{"error":{"code":"1113","message":"Insufficient balance"}}'); }
+    r.statusCode = 401; r.end('{"error":{"code":"1000","message":"Authentication Failed"}}');
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r)); const base = `http://127.0.0.1:${server.address().port}`;
+  assert.equal((await checkKey('zai', base, 'good')).ok, true);
+  await assert.rejects(checkKey('zai', base, 'bad'), /not saved/);
+  await assert.rejects(checkKey('zai', base, 'soft'), /not saved/);
+  const poor = await checkKey('zai', base, 'poor'); assert.equal(poor.ok, false); assert.match(poor.note, /do not add money/);
+  server.close();
+  assert.match((await checkKey('zai', 'http://127.0.0.1:1', 'x')).note, /could not be reached/);
+  assert.equal(PROVIDERS.zai.keyOk('0123456789abcdef0123456789abcdef.AbCdEfGhIjKlMnOp'), true);
+  assert.equal(PROVIDERS.zai.keyOk('sk-or-v1-abcdefabcdefabcdef'), false);
 });

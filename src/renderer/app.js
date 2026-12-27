@@ -8,7 +8,7 @@ const STATUS = { queued: 'Waiting for a turn', running: 'Working', waiting: 'Nee
 let state, world, selected, drafts = {}, openLogs = new Set(), tags = new Map(), signs = [];
 
 let freeModels = null;
-async function loadFree() { if (freeModels) return; try { freeModels = await window.resort.freeModels(); drawWho(); } catch { /* offline: the automatic choice still works */ } }
+async function loadFree() { if (freeModels || !state.services.find((s) => s.id === 'openrouter').hasKey) return; try { freeModels = await window.resort.freeModels(); drawWho(); } catch { /* offline: the automatic choice still works */ } }
 
 let toastTimer;
 function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('on'), 6000); }
@@ -82,17 +82,19 @@ function drawWho() {
     box.onchange = act(() => window.resort.notes(a.id, box.value));
     w.append(el('details', { className: 'notes' }, el('summary', { textContent: 'Standing notes, sent with every task' }), box));
   }
-  const b = w.querySelector('.brain'), cur = a.brain.provider === 'claude' ? 'claude' : a.brain.model, bKey = cur + (freeModels?.length || 0);
+  const b = w.querySelector('.brain'), br = a.brain, cur = br.provider === 'claude' ? 'claude' : `${br.provider}|${br.model}`, bKey = cur + (freeModels?.length || 0);
   if (b.dataset.key !== bKey) {
     b.dataset.key = bKey;
     if (a.claudeOnly) b.replaceChildren(el('b', { textContent: 'Brain' }), el('p', { textContent: 'Claude only, for web search' }));
     else {
       const opt = (value, textContent) => el('option', { value, textContent });
-      const list = freeModels || (cur !== 'claude' && cur !== 'openrouter/free' ? [{ id: cur, name: cur }] : []);
-      const sel = el('select', { id: 'brain' }, opt('claude', 'Claude (your account)'), opt('openrouter/free', 'Free, picked automatically'), ...list.map((m) => opt(m.id, m.name)));
-      if (![...sel.options].some((o) => o.value === cur)) sel.append(opt(cur, `${cur} (not listed now)`));
+      const sel = el('select', { id: 'brain' }, opt('claude', 'Claude (your account)'), ...state.services.map((s) => {
+        const models = [...s.models, ...(s.id === 'openrouter' && freeModels ? freeModels : [])];
+        if (br.provider === s.id && !models.some((m) => m.id === br.model)) models.push({ id: br.model, name: br.model });
+        return el('optgroup', { label: `Free from ${s.label}` }, ...models.map((m) => opt(`${s.id}|${m.id}`, m.name)));
+      }));
       sel.value = cur; sel.onpointerdown = sel.onfocus = loadFree;
-      sel.onchange = async () => { const v = sel.value; if (await act(() => window.resort.brain(a.id, v === 'claude' ? { provider: 'claude' } : { provider: 'openrouter', model: v }).then(() => true))() !== true) sel.value = cur; };
+      sel.onchange = async () => { const [provider, model] = sel.value.split('|'); if (await act(() => window.resort.brain(a.id, { provider, model }).then(() => true))() !== true) sel.value = cur; };
       b.replaceChildren(el('label', { htmlFor: 'brain', textContent: 'Brain' }), sel);
     }
   }
@@ -107,7 +109,7 @@ function taskView(t) {
   const live = LIVE.has(t.status), meta = el('div', { className: 'meta' }, el('span', { className: 'status ' + t.status, textContent: STATUS[t.status] }));
   if (t.startedAt && t.status !== 'interrupted') { const d = el('span', { textContent: duration(t) }); if (live) d.dataset.live = t.id; meta.append(d); }
   if (t.mode === 'practice') meta.append(el('span', { textContent: 'Practice' }));
-  else if (t.brain?.provider === 'openrouter') meta.append(el('span', { textContent: 'Free model' }));
+  else if (t.brain && t.brain.provider !== 'claude') meta.append(el('span', { textContent: 'Free model' }));
   meta.append(live ? el('button', { textContent: t.status === 'queued' ? 'Cancel' : 'Stop', onclick: act(() => window.resort.stop(t.id)) })
     : t.status !== 'done' ? el('button', { textContent: 'Try again', onclick: act(() => window.resort.submit(t.agentId, t.prompt)) }) : '');
   const box = el('article', { className: 'task' }, el('h3', { textContent: t.prompt }), meta);
@@ -147,6 +149,23 @@ function drawNames() {
   }));
 }
 
+const KEY_PAGE = { zai: 'z.ai/manage-apikey/apikey-list', openrouter: 'openrouter.ai/settings/keys' };
+/** One key box per free service, built fresh each time Settings opens. */
+function drawKeys() {
+  $('#keys').replaceChildren(...state.services.flatMap((s) => {
+    const id = `key-${s.id}`, box = el('input', { id, type: 'password', autocomplete: 'off', spellcheck: false, placeholder: 'Paste the key here' });
+    const note = el('p', { className: 'hint', textContent: s.hasKey ? 'A key is saved.' : `Make a free key at ${KEY_PAGE[s.id]}` }); note.setAttribute('aria-live', 'polite');
+    const remove = el('button', { textContent: 'Remove', hidden: !s.hasKey }), save = el('button', { className: 'go', textContent: 'Save key' });
+    save.onclick = async () => {
+      save.disabled = true; note.textContent = 'Checking...';
+      try { note.textContent = (await window.resort.saveKey(s.id, box.value)).note; box.value = ''; remove.hidden = false; } catch (e) { note.textContent = e.message; }
+      save.disabled = false;
+    };
+    remove.onclick = async () => { try { await window.resort.removeKey(s.id); note.textContent = 'Key removed.'; remove.hidden = true; } catch (e) { note.textContent = e.message; } };
+    return [el('label', { htmlFor: id, textContent: s.label }), el('div', { className: 'row key' }, box, save, remove), note];
+  }));
+}
+
 function drawUpdate() {
   const u = state.update, go = $('#update-go');
   const view = {
@@ -170,7 +189,6 @@ function drawTop() {
   $('#mode-practice').setAttribute('aria-pressed', !live); $('#mode-live').setAttribute('aria-pressed', live);
   $('#mode-note').textContent = live ? 'Real work, uses your account limits' : 'Pretend work, costs nothing';
   if (document.activeElement !== $('#model')) $('#model').value = state.settings.model;
-  $('#remove-key').hidden = !state.hasKey;
   $('#parallel').value = state.settings.maxParallel; $('#workspace').textContent = state.workspace;
 }
 
@@ -216,16 +234,10 @@ async function start() {
   $('#mode-practice').onclick = act(() => window.resort.settings({ mode: 'practice' }));
   $('#mode-live').onclick = act(() => window.resort.settings({ mode: 'live' }));
   $('#open-list').onclick = () => { drawList(); $('#list').showModal(); };
-  $('#open-settings').onclick = () => { drawNames(); $('#key-note').textContent = state.hasKey ? 'A key is saved.' : 'No key saved yet.'; $('#settings').showModal(); };
+  $('#open-settings').onclick = () => { drawNames(); drawKeys(); $('#settings').showModal(); };
   $('#parallel').onchange = act((e) => window.resort.settings({ maxParallel: Number(e.target.value) }));
   $('#model').onchange = act((e) => window.resort.settings({ model: e.target.value }));
   $('#update-pill').onclick = () => $('#open-settings').click();
-  $('#save-key').onclick = async () => {
-    const box = $('#key'), r = await window.resort.saveKey(box.value).catch((e) => ({ error: e.message }));
-    if (!r.error) box.value = '';
-    $('#key-note').textContent = r.error || (r.ok ? 'Key saved, and OpenRouter accepted it.' : 'Key saved, but OpenRouter could not be reached to check it.');
-  };
-  $('#remove-key').onclick = act(async () => { await window.resort.removeKey(); $('#key-note').textContent = 'Key removed.'; });
   $('#arena').onclick = act(async () => {
     const text = $('#prompt').value.trim(); if (!text) { $('#ask-note').textContent = 'Type your question first.'; $('#prompt').focus(); return; }
     await window.resort.arena(text); $('#ask-note').textContent = 'Copied. Press Ctrl+V in Arena. Chats there can become public.';

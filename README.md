@@ -23,15 +23,14 @@ It downloads and installs only after you click. History, notes and work files ar
 
 ## Leo and the free models
 
-Leo works on free OpenRouter models instead of your Claude account.
+Leo works on a free model instead of your Claude account.
 
-1. Make a free account and key at https://openrouter.ai/settings/keys
-2. In the app: Settings > OpenRouter key > Save key
+1. Make a key at https://z.ai/manage-apikey/apikey-list (or https://openrouter.ai/settings/keys)
+2. In the app: Settings > Keys for free models > Save key
 3. Switch to Live and give Leo a task
 
 - "Brain", under an agent's name, picks its model. Nova is Claude only because she needs web search.
-- Only zero-price models are accepted, so this cannot spend OpenRouter credit.
-- Free limit: 20 requests a minute, and 50 a day (1,000 after buying $10 of credit). One task uses several.
+- Only zero-price models are accepted, so this cannot spend money: GLM-4.7-Flash and GLM-4.5-Flash from Z.ai, and free models from OpenRouter.
 - On a free model an agent can write files but cannot run commands or search the web.
 - Free models may keep what you send. Leave out client and private data.
 

@@ -5,11 +5,10 @@ const { EventEmitter } = require('events');
 const fs = require('fs');
 const path = require('path');
 const { randomUUID } = require('crypto');
+const { PROVIDERS } = require('./providers');
 
 const MAX_LOG = 300;
 const MAX_TASKS = 200;
-// Only zero-price models are accepted, so an agent on OpenRouter can never spend credit.
-const FREE_MODEL = /^(openrouter\/free|[\w.-]+\/[\w.-]+:free)$/;
 const ACTIVE = new Set(['queued', 'running', 'waiting']);
 
 // Which place on the island a tool belongs to.
@@ -63,7 +62,7 @@ class Engine extends EventEmitter {
     this.closed = false;
     this._load();
     this.agents = agents.map((a) => ({ ...a, name: this.names[a.id] || a.name }));
-    for (const a of this.active()) a.brain = this._validBrain(a, this.brains[a.id]) || (a.brain === 'openrouter' ? { provider: 'openrouter', model: 'openrouter/free' } : { provider: 'claude' });
+    for (const a of this.active()) a.brain = this._validBrain(a, this.brains[a.id]) || (PROVIDERS[a.brain] ? { provider: a.brain, model: PROVIDERS[a.brain].defaultModel } : { provider: 'claude' });
     for (const a of this.active()) fs.mkdirSync(this.cwd(a.id), { recursive: true });
   }
 
@@ -114,7 +113,7 @@ class Engine extends EventEmitter {
       agents: this.agents,
       tasks,
       settings: this.settings,
-      hasKey: this.hasKey(),
+      services: Object.entries(PROVIDERS).map(([id, p]) => ({ id, label: p.label, models: p.models, hasKey: this.hasKey(id) })),
       notes: this.notes,
       workspace: this.workspace,
       stations: { ...this.stations },
@@ -144,7 +143,8 @@ class Engine extends EventEmitter {
 
   _validBrain(agent, b) {
     if (b?.provider === 'claude') return { provider: 'claude' };
-    if (b?.provider === 'openrouter' && !agent.claudeOnly && FREE_MODEL.test(b.model)) return { provider: 'openrouter', model: b.model };
+    // Only zero-price models get through, so an agent on a free service can never spend money.
+    if (!agent.claudeOnly && Object.hasOwn(PROVIDERS, b?.provider ?? '') && PROVIDERS[b.provider].isFree(b.model)) return { provider: b.provider, model: b.model };
     return null;
   }
 
@@ -157,20 +157,20 @@ class Engine extends EventEmitter {
   /** Choose which model an agent thinks with. Tasks already queued keep the one they were given. */
   setBrain(agentId, brain) {
     const a = this.agent(agentId), ok = this._validBrain(a, brain);
-    if (!ok) throw new Error(a.claudeOnly ? `${a.name} needs web search, which only works with Claude here.` : 'Only free OpenRouter models can be used.');
+    if (!ok) throw new Error(a.claudeOnly ? `${a.name} needs web search, which only works with Claude here.` : 'Only free models can be used.');
     a.brain = this.brains[agentId] = ok;
-    delete this.sessions[`${agentId}:openrouter`]; // a different free model should not inherit half a conversation
+    delete this.sessions[`${agentId}:${ok.provider}`]; // a different free model should not inherit half a conversation
     this._changed(true);
   }
 
   /** Forget the conversation so the next task starts fresh. Files stay. */
-  newConversation(agentId) { this.agent(agentId); delete this.sessions[agentId]; delete this.sessions[`${agentId}:openrouter`]; this._changed(true); }
+  newConversation(agentId) { this.agent(agentId); delete this.sessions[agentId]; for (const p of Object.keys(PROVIDERS)) delete this.sessions[`${agentId}:${p}`]; this._changed(true); }
 
   submit(agentId, prompt) {
     const { brain, name } = this.agent(agentId);
     prompt = String(prompt || '').trim();
     if (!prompt) throw new Error('The task is empty');
-    if (this.settings.mode === 'live' && brain.provider === 'openrouter' && !this.hasKey()) throw new Error(`${name} needs an OpenRouter key first. Add it in Settings.`);
+    if (this.settings.mode === 'live' && brain.provider !== 'claude' && !this.hasKey(brain.provider)) throw new Error(`${name} needs a ${PROVIDERS[brain.provider].label} key first. Add it in Settings.`);
     const task = { id: randomUUID(), agentId, prompt, brain: { ...brain }, mode: this.settings.mode, status: 'queued', createdAt: Date.now(), log: [], files: [] };
     this.tasks.unshift(task);
     if (this.tasks.length > MAX_TASKS) this.tasks = this.tasks.filter((t, i) => i < MAX_TASKS || ACTIVE.has(t.status));
@@ -324,4 +324,4 @@ function changedFiles(root, since, limit = 40) {
   return out.sort((a, b) => b.m - a.m).slice(0, limit).map((f) => f.path);
 }
 
-module.exports = { Engine, FREE_MODEL, stationForTool, describeTool, changedFiles };
+module.exports = { Engine, stationForTool, describeTool, changedFiles };

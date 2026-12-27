@@ -49,10 +49,9 @@
   <label for="model">Claude model</label>
   <input id="model" placeholder="Claude Code default" autocomplete="off" spellcheck="false">
   <p class="hint">Leave empty to use whatever Claude Code uses. Only affects Live tasks.</p>
-  <label for="key">OpenRouter key, for free models</label>
-  <div class="row key"><input id="key" type="password" autocomplete="off" spellcheck="false" placeholder="sk-or-..."><button id="save-key" class="go">Save key</button><button id="remove-key">Remove</button></div>
-  <p id="key-note" class="hint" aria-live="polite"></p>
-  <p class="hint">Make a free key at openrouter.ai/settings/keys. It is stored encrypted on this computer. Free models may keep what you send, so leave out client and private data.</p>
+  <label>Keys for free models</label>
+  <div id="keys"></div>
+  <p class="hint">Keys are stored encrypted on this computer. Free models may keep what you send, so leave out client and private data.</p>
   <label>Work folder</label><p id="workspace" class="path"></p>
 </dialog>
 <div id="toast" role="alert"></div>

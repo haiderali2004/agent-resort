@@ -38,7 +38,7 @@ async function setup(reply) {
   const api = await fakeApi((j, n) => reply(j, n, dir));
   const env = { ANTHROPIC_BASE_URL: api.url, ANTHROPIC_API_KEY: 'fake', ANTHROPIC_AUTH_TOKEN: undefined, CLAUDE_CODE_OAUTH_TOKEN: undefined, CLAUDE_CONFIG_DIR: path.join(dir, 'cfg'),
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1', NO_PROXY: '127.0.0.1', no_proxy: '127.0.0.1', CLAUDE_CODE_MAX_RETRIES: '0' };
-  const e = new Engine({ agents, dataFile: path.join(dir, 'd.json'), workspace: path.join(dir, 'w'), runners: { live: createClaudeRunner({ env, getKey: () => 'sk-or-test-key-123456', openrouterBase: api.url, openrouterDir: path.join(dir, 'or') }) } });
+  const e = new Engine({ agents, dataFile: path.join(dir, 'd.json'), workspace: path.join(dir, 'w'), runners: { live: createClaudeRunner({ env, getKey: (id) => `${id}-test-key-123456`, serviceBase: { openrouter: api.url, zai: api.url }, serviceDir: (id) => path.join(dir, id) }) } });
   e.setSettings({ mode: 'live' });
   return { dir, api, e };
 }
@@ -89,12 +89,11 @@ test('live agent: a sign-in failure is explained, and stop kills a run', { timeo
   } finally { e.close(); api.server.close(); }
 });
 
-test('free agent: every request uses the free model and the OpenRouter key, no commands, clear limit message', { timeout: 120000 }, async () => {
+test('free agent: every request uses the free model and the right key, no commands, clear limit message', { timeout: 120000 }, async () => {
   let limit = false;
   const { dir, api, e } = await setup((j, n, d) => limit ? { status: 429, kind: 'rate_limit_error', message: 'Rate limit exceeded: free-models-per-day' }
     : n === 1 ? { type: 'tool_use', name: 'Write', input: { file_path: path.join(d, 'w/helper/note.md'), content: 'hi' } } : { type: 'text', text: 'Saved note.md' });
   try {
-    e.setBrain('helper', { provider: 'openrouter', model: 'qwen/qwen3-coder:free' });
     const a = e.submit('helper', 'write a note'); const t = e.tasks.find((x) => x.id === a);
     await until(() => !['running', 'waiting'].includes(t.status));
     assert.equal(t.status, 'done', t.error); assert.deepEqual(t.files, ['note.md']);
@@ -104,11 +103,13 @@ test('free agent: every request uses the free model and the OpenRouter key, no c
     await until(() => !['running', 'waiting'].includes(u.status)); assert.equal(u.status, 'done', u.error);
     assert.deepEqual(api.seen.at(-1).tools.map((x) => x.name).filter((x) => /Bash|PowerShell|Web/.test(x)), []);
     assert.ok(api.all.length >= 3);
-    for (const r of api.all) { assert.match(r.model, /^(qwen\/qwen3-coder:free|openrouter\/free)$/); assert.equal(r.auth, 'Bearer sk-or-test-key-123456'); assert.ok(!r.xkey); }
+    const pair = { 'glm-4.7-flash': 'Bearer zai-test-key-123456', 'openrouter/free': 'Bearer openrouter-test-key-123456' };
+    for (const r of api.all) { assert.ok(pair[r.model], r.model); assert.equal(r.auth, pair[r.model]); assert.ok(!r.xkey); }
+    assert.equal(new Set(api.all.map((r) => r.model)).size, 2);
     limit = true;
     const c = e.submit('helper', 'again'); const v = e.tasks.find((x) => x.id === c);
     await until(() => !['running', 'waiting'].includes(v.status), 90000);
-    assert.equal(v.status, 'failed'); assert.match(v.error, /free limit was reached/);
-    assert.ok(!fs.readFileSync(path.join(dir, 'd.json'), 'utf8').includes('sk-or-'));
+    assert.equal(v.status, 'failed'); assert.match(v.error, /Z\.ai is busy/);
+    assert.ok(!fs.readFileSync(path.join(dir, 'd.json'), 'utf8').includes('test-key'));
   } finally { e.close(); api.server.close(); }
 });

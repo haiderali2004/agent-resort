@@ -82,6 +82,7 @@ textarea, #settings input, #settings select { width: 100%; min-width: 0; border:
 .brain select { width: 100%; border: 1px solid #a9c6ca; border-radius: 8px; padding: 5px 8px; background: #fff; }
 .brain p { margin: 0; color: var(--soft); }
 .key { flex-wrap: nowrap; }
+#settings #keys label { font-weight: 600; margin-top: 8px; }
 
 #update-text { flex: 1; font-size: 14px; }
 #update-pill { background: var(--mango); }

@@ -3,8 +3,9 @@ const { app, BrowserWindow, ipcMain, shell, Notification, session, clipboard } =
 const path = require('path');
 const fs = require('fs');
 const { Engine } = require('./engine');
-const { KeyStore, checkKey, listFreeModels } = require('./openrouter');
-const { createClaudeRunner, isInside, OPENROUTER } = require('./claude-runner');
+const { KeyStore } = require('./key-store');
+const { PROVIDERS, provider, checkKey } = require('./providers');
+const { createClaudeRunner, isInside } = require('./claude-runner');
 const { findClaude } = require('./find-claude');
 const { Updater } = require('./updater');
 const { createPracticeRunner } = require('./practice-runner');
@@ -32,14 +33,18 @@ function createWindow() {
 app.whenReady().then(() => {
   session.defaultSession.setPermissionRequestHandler((_w, _p, cb) => cb(false));
   const home = process.env.AGENT_RESORT_HOME;
-  const base = (TEST && process.env.AGENT_RESORT_OPENROUTER) || OPENROUTER;
-  const keys = new KeyStore(path.join(app.getPath('userData'), 'openrouter.key'), { allowPlain: TEST });
+  const inData = (name) => path.join(app.getPath('userData'), name);
+  const keys = {}, serviceBase = {};
+  for (const [id, p] of Object.entries(PROVIDERS)) {
+    keys[id] = new KeyStore(inData(`${id}.key`), p.label, { allowPlain: TEST });
+    serviceBase[id] = (TEST && process.env.AGENT_RESORT_SERVICE) || p.base;
+  }
   engine = new Engine({
-    hasKey: () => keys.has(),
+    hasKey: (id) => keys[id].has(),
     agents: require('./agents'),
     dataFile: path.join(app.getPath('userData'), 'resort.json'),
     workspace: home ? path.join(home, 'workspace') : path.join(app.getPath('documents'), 'Agent Resort'),
-    runners: { practice: createPracticeRunner({ stepMs: Number(process.env.AGENT_RESORT_STEP) || 4500 }), live: createClaudeRunner({ findProgram: () => (app.isPackaged ? findClaude() : undefined), getKey: () => keys.get(), openrouterBase: base, openrouterDir: path.join(app.getPath('userData'), 'openrouter-sessions') }) },
+    runners: { practice: createPracticeRunner({ stepMs: Number(process.env.AGENT_RESORT_STEP) || 4500 }), live: createClaudeRunner({ findProgram: () => (app.isPackaged ? findClaude() : undefined), getKey: (id) => keys[id].get(), serviceBase, serviceDir: (id) => inData(`${id}-sessions`) }) },
   });
 
   // Only an installer made for a GitHub release carries an update address.
@@ -81,16 +86,17 @@ app.whenReady().then(() => {
   handle('settings', (patch) => engine.setSettings(patch || {}));
   handle('rename', (agentId, name) => engine.rename(agentId, name));
   handle('brain', (agentId, brain) => engine.setBrain(agentId, brain));
-  handle('free-models', () => listFreeModels(base));
+  handle('free-models', () => PROVIDERS.openrouter.list(serviceBase.openrouter));
   // The key goes in and never comes back out to the window.
-  handle('save-key', async (key) => {
+  handle('save-key', async (id, key) => {
     key = String(key || '').trim();
-    if (!/^sk-or-[\w-]{10,200}$/.test(key)) throw new Error('That does not look like an OpenRouter key. It starts with sk-or-');
-    const checked = await checkKey(base, key);
-    keys.set(key); engine.emit('change');
+    const p = provider(id);
+    if (!p.keyOk(key)) throw new Error(`That does not look like a ${p.label} key. ${p.keyHint}`);
+    const checked = await checkKey(id, serviceBase[id], key);
+    keys[id].set(key); engine.emit('change');
     return checked;
   });
-  handle('remove-key', () => { keys.clear(); engine.emit('change'); });
+  handle('remove-key', (id) => { provider(id); keys[id].clear(); engine.emit('change'); });
   // Arena: copy the text and open the site. The person pastes and sends it; nothing is automated there.
   handle('arena', async (text) => {
     clipboard.writeText(String(text));
