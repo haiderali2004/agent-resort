@@ -6,6 +6,7 @@ const fs = require('fs');
 const path = require('path');
 const { randomUUID } = require('crypto');
 const { PROVIDERS } = require('./providers');
+const { MAX_CUSTOM, PRESETS, cleanDef, toAgent } = require('./custom');
 
 const MAX_LOG = 300;
 const MAX_TASKS = 200;
@@ -59,9 +60,10 @@ class Engine extends EventEmitter {
     this.names = {};
     this.brains = {};
     this.notes = {};
+    this.custom = [];
     this.closed = false;
     this._load();
-    this.agents = agents.map((a) => ({ ...a, name: this.names[a.id] || a.name }));
+    this.agents = [...agents, ...this.custom.map(toAgent)].map((a) => ({ ...a, name: this.names[a.id] || a.name }));
     for (const a of this.active()) a.brain = this._validBrain(a, this.brains[a.id]) || (PROVIDERS[a.brain] ? { provider: a.brain, model: PROVIDERS[a.brain].defaultModel } : { provider: 'claude' });
     for (const a of this.active()) fs.mkdirSync(this.cwd(a.id), { recursive: true });
   }
@@ -85,6 +87,7 @@ class Engine extends EventEmitter {
       this.names = d.names || {};
       this.brains = d.brains || {};
       this.notes = d.notes || {};
+      this.custom = (d.custom || []).filter((c) => /^[a-z0-9-]{3,50}$/.test(c?.id)).flatMap((c) => { try { return [cleanDef(c, c.id)]; } catch { return []; } });
     } catch {
       // Keep the damaged file for inspection instead of overwriting it.
       try { fs.renameSync(this.dataFile, `${this.dataFile}.broken-${Date.now()}`); } catch {}
@@ -99,8 +102,8 @@ class Engine extends EventEmitter {
   save() {
     fs.mkdirSync(path.dirname(this.dataFile), { recursive: true });
     const tmp = this.dataFile + '.tmp';
-    const { settings, sessions, names, brains, notes } = this;
-    fs.writeFileSync(tmp, JSON.stringify({ settings, sessions, names, brains, notes, tasks: this.tasks }));
+    const { settings, sessions, names, brains, notes, custom } = this;
+    fs.writeFileSync(tmp, JSON.stringify({ settings, sessions, names, brains, notes, custom, tasks: this.tasks }));
     fs.renameSync(tmp, this.dataFile);
   }
 
@@ -111,6 +114,7 @@ class Engine extends EventEmitter {
     const tasks = this.tasks.filter((t) => ACTIVE.has(t.status) || (perAgent[t.agentId] = (perAgent[t.agentId] || 0) + 1) <= 15);
     return {
       agents: this.agents,
+      canAdd: this.custom.length < MAX_CUSTOM,
       tasks,
       settings: this.settings,
       services: Object.entries(PROVIDERS).map(([id, p]) => ({ id, label: p.label, models: p.models, hasKey: this.hasKey(id) })),
@@ -132,10 +136,73 @@ class Engine extends EventEmitter {
     this._pump();
   }
 
+  _nameFree(name, exceptId) {
+    if (this.active().some((a) => a.id !== exceptId && a.name.toLowerCase() === name.toLowerCase())) throw new Error(`Another agent is already called ${name}.`);
+  }
+
+  /** Make a new agent from the form. Returns its id. */
+  addAgent(form, brain) {
+    if (this.custom.length >= MAX_CUSTOM) throw new Error(`The island is full. You can add ${MAX_CUSTOM} agents; remove one first.`);
+    const slug = String(form?.job || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 30);
+    const def = cleanDef(form, `${slug || 'agent'}-${randomUUID().slice(0, 4)}`);
+    this._nameFree(def.name);
+    if (this.agents.some((a) => a.id === def.id) || fs.existsSync(this.cwd(def.id))) throw new Error('Please try that again.');
+    const agent = toAgent(def);
+    agent.brain = this._validBrain(agent, brain) || { provider: 'claude' };
+    fs.mkdirSync(this.cwd(def.id), { recursive: true });
+    this.brains[def.id] = agent.brain;
+    this.custom.push(def); this.agents.push(agent);
+    this._changed(true);
+    return def.id;
+  }
+
+  /** Add a ready-made agent from the list. */
+  addPreset(presetId) {
+    if (!Object.hasOwn(PRESETS, presetId)) throw new Error('That agent is not ready yet.');
+    if (this.custom.some((c) => c.preset === presetId)) throw new Error('That agent is already on the island.');
+    const p = PRESETS[presetId], taken = (n) => this.active().some((a) => a.name.toLowerCase() === n.toLowerCase());
+    let name = p.name; for (let i = 2; taken(name); i++) name = `${p.name} ${i}`;
+    return this.addAgent({ ...p, name, preset: presetId });
+  }
+
+  /** Change an agent the user added. A task that is already running keeps its old instructions. */
+  editAgent(agentId, form, brain) {
+    const a = this.agent(agentId), i = this.custom.findIndex((c) => c.id === agentId);
+    if (i < 0) throw new Error('Only agents you added can be edited.');
+    const old = this.custom[i], def = cleanDef({ ...form, readAll: old.readAll, preset: old.preset, hint: old.hint }, agentId);
+    this._nameFree(def.name, agentId);
+    this.custom[i] = def; delete this.names[agentId];
+    Object.assign(a, toAgent(def));
+    if (brain && JSON.stringify(brain) !== JSON.stringify(a.brain)) this.setBrain(agentId, brain); else this._changed(true);
+  }
+
+  /** Take an agent off the island. Its folder and files stay on disk. */
+  removeAgent(agentId) {
+    const a = this.agent(agentId);
+    if (!a.custom) throw new Error('Only agents you added can be removed.');
+    if (this.tasks.some((t) => t.agentId === agentId && ACTIVE.has(t.status))) throw new Error(`${a.name} still has work. Stop it first.`);
+    this.custom = this.custom.filter((c) => c.id !== agentId);
+    this.agents = this.agents.filter((x) => x.id !== agentId);
+    this.tasks = this.tasks.filter((t) => t.agentId !== agentId);
+    for (const k of Object.keys(this.sessions)) if (k === agentId || k.startsWith(`${agentId}:`)) delete this.sessions[k];
+    for (const m of [this.names, this.brains, this.notes, this.stations]) delete m[agentId];
+    this._changed(true);
+  }
+
+  /** What the reporter reads: finished tasks from everyone else, newest first. */
+  _recentWork(exceptId) {
+    const name = (id) => this.agents.find((a) => a.id === id);
+    const rows = this.tasks.filter((t) => t.agentId !== exceptId && !ACTIVE.has(t.status)).slice(0, 40).map((t) => {
+      const a = name(t.agentId);
+      return `## ${a ? `${a.name} (${a.job})` : t.agentId}: ${t.status}${t.mode === 'practice' ? ', practice' : ''}\n- When: ${new Date(t.endedAt || t.createdAt).toLocaleString('en-GB')}\n- Task: ${t.prompt.slice(0, 500)}\n- Folder: ../${t.agentId}\n- Files: ${(t.files || []).slice(0, 15).join(', ') || 'none'}\n- ${t.error ? 'Problem' : 'Result'}: ${(t.error || t.result || 'none').slice(0, 1200)}\n`;
+    });
+    return `# Recent work\n\nWritten by the app at ${new Date().toLocaleString('en-GB')}.\n\n${rows.join('\n') || 'Nobody has finished a task yet.'}\n`;
+  }
+
   rename(agentId, name) {
     name = String(name || '').trim().slice(0, 20);
     if (!name) throw new Error('A name is needed');
-    if (this.active().some((a) => a.id !== agentId && a.name.toLowerCase() === name.toLowerCase())) throw new Error(`Another agent is already called ${name}.`);
+    this._nameFree(name, agentId);
     this.agent(agentId).name = name;
     this.names[agentId] = name;
     this._changed(true);
@@ -276,6 +343,7 @@ class Engine extends EventEmitter {
     };
 
     try {
+      if (agent.readAll) { fs.mkdirSync(cwd, { recursive: true }); fs.writeFileSync(path.join(cwd, 'recent-work.md'), this._recentWork(agent.id)); }
       const runner = this.runners[task.mode];
       const result = await runner({ agent, notes: this.notes[agent.id], task, cwd, sessionId: this.sessions[sessionKey], model: brain.model || this.settings.model, brain, controller: ctrl, on });
       if (ctrl.signal.aborted) throw new Error('stopped');
@@ -289,7 +357,7 @@ class Engine extends EventEmitter {
     if (ctrl.signal.aborted) task.status = 'stopped';
     delete task.stopRequested;
     task.endedAt = Date.now();
-    task.files = changedFiles(cwd, task.startedAt);
+    task.files = changedFiles(cwd, task.startedAt).filter((f) => !(agent.readAll && f === 'recent-work.md'));
     this.controllers.delete(task.id);
     delete this.stations[agent.id];
     this._changed(!this.closed);

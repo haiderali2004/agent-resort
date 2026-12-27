@@ -85,6 +85,10 @@ app.whenReady().then(() => {
   handle('answer', (id, decision) => engine.answer(id, decision));
   handle('settings', (patch) => engine.setSettings(patch || {}));
   handle('rename', (agentId, name) => engine.rename(agentId, name));
+  handle('add-agent', (form, brain) => engine.addAgent(form, brain));
+  handle('add-preset', (id) => engine.addPreset(id));
+  handle('edit-agent', (id, form, brain) => engine.editAgent(id, form, brain));
+  handle('remove-agent', (id) => engine.removeAgent(id));
   handle('brain', (agentId, brain) => engine.setBrain(agentId, brain));
   handle('free-models', () => PROVIDERS.openrouter.list(serviceBase.openrouter));
   // The key goes in and never comes back out to the window.

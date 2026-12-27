@@ -4,7 +4,8 @@
 //   brain : a service from providers.js ('zai', 'openrouter') to start on a free model; leave out for Claude
 //   claudeOnly : the agent needs something free models cannot do here (web search)
 //   needs : what a planned agent is waiting for
-//           'claude'  - runs on Claude Code alone
+//           'click'   - ready-made in custom.js, added from the app
+//           'claude'  - runs on Claude Code alone, not built yet
 //           'service' - needs an outside service and its key
 //           'guard'   - touches money, disks or live systems; needs its own safety rules first
 module.exports = [
@@ -35,12 +36,12 @@ module.exports = [
 
   // Waiting list.
   { id: 'boss', job: 'Boss', covers: 'Boss that directs, CEO who answers to you', needs: 'claude', note: 'Splits a big goal into tasks for the others. Best added once five or six agents work well.' },
-  { id: 'bugs', job: 'Bug hunter', covers: 'Bug finder, bug eliminator', needs: 'claude', note: 'Finds the bug, fixes it, then runs the code to prove it.' },
-  { id: 'ideas', job: 'Scout', covers: 'Ideas giver, alternative finder, trend finder', needs: 'claude', note: 'One web researcher with three habits.' },
-  { id: 'reporter', job: 'Reporter', covers: 'Reporter', needs: 'claude', note: 'Reads what the others finished and writes your daily summary.' },
-  { id: 'prompts', job: 'Prompt engineer', covers: 'Prompt engineer', needs: 'claude', note: 'Writes and tests prompts, including the other agents\' own.' },
-  { id: 'pos', job: 'POS and database maker', covers: 'POS software generator, database creator', needs: 'claude', note: 'Works from a tested POS base instead of starting from nothing each time.' },
-  { id: 'maths', job: 'Calculator', covers: 'Math calculator, simulation runner, time management', needs: 'claude', note: 'Writes and runs real code for the numbers instead of guessing them.' },
+  { id: 'bugs', job: 'Bug hunter', covers: 'Bug finder, bug eliminator', needs: 'click', note: 'Finds the bug, fixes it, then runs the code to prove it.' },
+  { id: 'ideas', job: 'Scout', covers: 'Ideas giver, alternative finder, trend finder', needs: 'click', note: 'Finds ideas, cheaper alternatives and rising trends on the web.' },
+  { id: 'reporter', job: 'Reporter', covers: 'Reporter', needs: 'click', note: 'Reads what the others finished and writes you a one-page summary.' },
+  { id: 'prompts', job: 'Prompt engineer', covers: 'Prompt engineer', needs: 'click', note: 'Writes and improves prompts for AI, image and video tools.' },
+  { id: 'pos', job: 'POS and database maker', covers: 'POS software generator, database creator', needs: 'click', note: 'Builds offline shop software and tests the sums and the stock.' },
+  { id: 'maths', job: 'Calculator', covers: 'Math calculator, simulation runner, time management', needs: 'click', note: 'Writes and runs real code for the numbers instead of guessing them.' },
   { id: 'editor', job: 'Video editor', covers: 'Video editor, clipping, audio analyser', needs: 'claude', note: 'Uses FFmpeg and speech-to-text on your PC.' },
   { id: 'files', job: 'File organiser', covers: 'Files organiser, HDD and RAM access', needs: 'guard', note: 'Must only move files, never delete, and always have an undo list.' },
   { id: 'images', job: 'Image maker', covers: 'Image generation', needs: 'service', note: 'Claude does not generate photos, so this needs an image service.' },

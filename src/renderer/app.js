@@ -29,20 +29,22 @@ function doing(id) {
     if (last.status === 'done') return { kind: 'done', text: 'Finished' };
     if (last.status === 'failed') return { kind: 'failed', text: 'Hit a problem' };
   }
-  return { kind: 'idle', text: 'Relaxing by the pool' };
+  return { kind: 'idle', text: 'By the pool' };
 }
 
 function select(id, follow = true) {
   drafts[selected] = $('#prompt').value;
   selected = id; $('#prompt').value = drafts[id] || '';
   world.select(id, follow); draw(true);
+  $(`#crew [data-id="${id}"]`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 }
 
 function dot(a) { const d = el('span', { className: 'dot', textContent: a.name[0] }); d.style.background = a.color; d.setAttribute('aria-hidden', 'true'); return d; }
 
 function drawCrew() {
   const nav = $('#crew');
-  if (nav.children.length !== active().length) nav.replaceChildren(...active().map((a) => { const b = el('button', { onclick: () => select(a.id) }, dot(a), el('span', { className: 'name' }), el('small')); b.dataset.id = a.id; return b; }));
+  const ids = active().map((a) => a.id + a.color).join();
+  if (nav.dataset.ids !== ids) { nav.dataset.ids = ids; nav.replaceChildren(...active().map((a) => { const b = el('button', { onclick: () => select(a.id) }, dot(a), el('span', { className: 'name' }), el('small')); b.dataset.id = a.id; return b; })); }
   for (const b of nav.children) {
     const a = agentOf(b.dataset.id), d = doing(a.id);
     b.className = d.kind; b.setAttribute('aria-pressed', a.id === selected);
@@ -67,22 +69,23 @@ function drawApprovals() {
 }
 
 function drawWho() {
-  const a = agentOf(selected), w = $('#who');
-  if (w.dataset.id !== a.id) {
-    w.dataset.id = a.id;
+  const a = agentOf(selected), w = $('#who'), shown = [a.id, a.job, a.color].join('|');
+  if (w.dataset.id !== shown) {
+    w.dataset.id = shown;
     const name = el('input', { value: a.name, maxLength: 20, title: 'Click to rename' }); name.setAttribute('aria-label', 'Agent name');
     name.onchange = async () => { if (await act(() => window.resort.rename(a.id, name.value).then(() => true))() !== true) name.value = agentOf(a.id).name; };
     name.onkeydown = (e) => { if (e.key === 'Enter') name.blur(); };
     w.replaceChildren(el('div', { className: 'head' }, dot(a), name, el('span', { className: 'job', textContent: a.job })),
       el('div', { className: 'row' }, el('button', { textContent: 'Open folder', onclick: act(() => window.resort.openFolder(a.id)) }),
-        el('button', { textContent: 'Fresh start', title: 'Forget the conversation so far. Files stay.', onclick: act(async () => { await window.resort.newConversation(a.id); $('#ask-note').textContent = 'Next task starts with a clean memory.'; }) })),
+        el('button', { textContent: 'Fresh start', title: 'Forget the conversation so far. Files stay.', onclick: act(async () => { await window.resort.newConversation(a.id); $('#ask-note').textContent = 'Next task starts with a clean memory.'; }) }),
+        a.custom ? el('button', { textContent: 'Edit', onclick: () => openMaker(agentOf(a.id)) }) : null),
       el('div', { className: 'brain' }));
     const box = el('textarea', { rows: 5, maxLength: 6000, value: state.notes[a.id] || '', placeholder: 'Your brand, your style, things to always or never do' });
     box.setAttribute('aria-label', `Standing notes for ${a.name}`);
     box.onchange = act(() => window.resort.notes(a.id, box.value));
     w.append(el('details', { className: 'notes' }, el('summary', { textContent: 'Standing notes, sent with every task' }), box));
   }
-  const b = w.querySelector('.brain'), br = a.brain, cur = br.provider === 'claude' ? 'claude' : `${br.provider}|${br.model}`, bKey = cur + (freeModels?.length || 0);
+  const b = w.querySelector('.brain'), br = a.brain, cur = br.provider === 'claude' ? 'claude' : `${br.provider}|${br.model}`, bKey = `${a.id}|${cur}|${freeModels?.length || 0}|${a.web}|${a.commands}`;
   if (b.dataset.key !== bKey) {
     b.dataset.key = bKey;
     if (a.claudeOnly) b.replaceChildren(el('b', { textContent: 'Brain' }), el('p', { textContent: 'Claude only, for web search' }));
@@ -96,6 +99,7 @@ function drawWho() {
       sel.value = cur; sel.onpointerdown = sel.onfocus = loadFree;
       sel.onchange = async () => { const [provider, model] = sel.value.split('|'); if (await act(() => window.resort.brain(a.id, { provider, model }).then(() => true))() !== true) sel.value = cur; };
       b.replaceChildren(el('label', { htmlFor: 'brain', textContent: 'Brain' }), sel);
+      if (a.custom && cur !== 'claude' && (a.web || a.commands)) b.append(el('p', { className: 'wide', textContent: 'On a free model it cannot search the web or run commands.' }));
     }
   }
   const title = w.querySelector('.head input'); if (document.activeElement !== title) title.value = a.name;
@@ -192,12 +196,61 @@ function drawTop() {
   $('#parallel').value = state.settings.maxParallel; $('#workspace').textContent = state.workspace;
 }
 
-function draw(jump) { drawTop(); drawCrew(); drawApprovals(); drawWho(); drawFeed(jump); for (const a of active()) world.go(a.id, state.stations[a.id]?.station || 'pool'); }
+/** Match the characters and name tags to the roster. */
+function syncPeople() {
+  const now = active();
+  for (const a of now) {
+    if (world.people.get(a.id)?.look !== a.color + a.hat) world.add(a);
+    if (!tags.has(a.id)) { const n = el('div', { className: 'tag' }, el('span'), el('b')); tags.set(a.id, n); $('#labels').append(n); }
+  }
+  for (const id of [...world.people.keys()]) if (!now.some((a) => a.id === id)) { world.remove(id); tags.get(id)?.remove(); tags.delete(id); delete drafts[id]; }
+  if (!agentOf(selected)) { selected = now[0].id; $('#prompt').value = drafts[selected] || ''; world.select(selected, false); }
+}
+
+function draw(jump) { syncPeople(); drawTop(); drawCrew(); drawApprovals(); drawWho(); drawFeed(jump); for (const a of active()) world.go(a.id, state.stations[a.id]?.station || 'pool'); }
 
 function drawList() {
-  const groups = [['claude', 'Ready to add next', 'These only need Claude Code.'], ['service', 'Need an outside service', 'You would sign up and add a key. Most charge for use.'], ['guard', 'Need safety rules first', 'They touch money, your disk or live sites.']];
-  $('#list-body').replaceChildren(...groups.flatMap(([k, title, note]) => [el('h3', { textContent: title }), el('p', { className: 'hint', textContent: note }),
-    el('ul', {}, ...state.agents.filter((a) => !a.active && a.needs === k).map((a) => el('li', {}, el('b', { textContent: a.job }), el('span', { textContent: a.note }), el('small', { textContent: 'From your list: ' + a.covers }))))]));
+  const have = new Set(active().map((a) => a.preset)), full = !state.canAdd;
+  const add = (a) => el('button', { className: 'go', textContent: 'Add', disabled: full, onclick: act(async () => { const id = await window.resort.addPreset(a.id); await arrived(id); $('#list').close(); }) });
+  const groups = [['click', 'Ready-made', 'Added with one click. They run on Claude, and you can edit them afterwards.'], ['claude', 'Coming later', 'These need more building first.'], ['service', 'Need an outside service', 'You would sign up and add a key. Most charge for use.'], ['guard', 'Need safety rules first', 'They touch money, your disk or live sites.']];
+  $('#list-body').replaceChildren(
+    el('div', { className: 'own' }, el('p', { textContent: full ? 'The island is full. Remove an agent you added to make room.' : 'Make your own: name it, write its instructions and choose what it may do.' }), el('button', { className: 'go', textContent: 'Make your own', disabled: full, onclick: () => { $('#list').close(); openMaker(); } })),
+    ...groups.filter(([k]) => state.agents.some((a) => !a.active && a.needs === k && !have.has(a.id))).flatMap(([k, title, note]) => [el('h3', { textContent: title }), el('p', { className: 'hint', textContent: note }),
+    el('ul', {}, ...state.agents.filter((a) => !a.active && a.needs === k && !have.has(a.id)).map((a) => el('li', { className: k === 'click' ? 'can' : '' }, el('b', { textContent: a.job }), el('span', { textContent: a.note }), el('small', { textContent: 'From your list: ' + a.covers }), k === 'click' ? add(a) : null)))]));
+}
+
+/** Wait for the state that holds the new agent, then walk the camera over. */
+async function arrived(id) { state = await window.resort.state(); draw(); select(id); }
+
+const COLORS = [['#e4577b', 'Pink'], ['#ff7a59', 'Coral'], ['#e8954a', 'Orange'], ['#f5b82e', 'Yellow'], ['#6fbf73', 'Green'], ['#4fc0b5', 'Teal'], ['#5fa8e0', 'Blue'], ['#9a86f0', 'Purple'], ['#c58be0', 'Lilac'], ['#a9b7bd', 'Grey']];
+function openMaker(a) {
+  const color = a?.color || COLORS[Math.floor(Math.random() * COLORS.length)][0], colors = COLORS.some(([c]) => c === color) ? COLORS : [...COLORS, [color, 'Current']];
+  $('#maker-title').textContent = a ? `Edit ${a.name}` : 'Make an agent'; $('#m-save').textContent = a ? 'Save changes' : 'Add to the island';
+  $('#m-name').value = a?.name || ''; $('#m-job').value = a?.job || ''; $('#m-role').value = a?.role || ''; $('#m-hat').value = a?.hat || 'cap';
+  $('#m-web').checked = !!a?.web; $('#m-commands').checked = !!a?.commands; $('#m-error').textContent = '';
+  $('#m-colors').replaceChildren(...colors.map(([c, label]) => { const i = el('input', { type: 'radio', name: 'm-color', value: c, checked: c === color, title: label }); i.style.background = c; i.setAttribute('aria-label', label); return i; }));
+  const cur = !a || a.brain.provider === 'claude' ? 'claude' : `${a.brain.provider}|${a.brain.model}`, brain = $('#m-brain');
+  brain.replaceChildren(el('option', { value: 'claude', textContent: 'Claude (your account)' }), ...state.services.flatMap((s) => s.models.map((m) => el('option', { value: `${s.id}|${m.id}`, textContent: `${s.label}: ${m.name}, free` }))));
+  if (![...brain.options].some((o) => o.value === cur)) brain.append(el('option', { value: cur, textContent: a.brain.model }));
+  brain.value = cur;
+  const limit = () => { const free = brain.value !== 'claude'; $('#m-web').disabled = $('#m-commands').disabled = free; $('#m-limit').textContent = free ? 'Free models cannot do these. Choose Claude to use them.' : 'It can always read and write files in its own folder.'; };
+  brain.onchange = limit; limit();
+  const remove = $('#m-remove'); remove.hidden = !a; remove.textContent = 'Remove agent';
+  remove.onclick = async () => {
+    if (remove.textContent === 'Remove agent') { remove.textContent = 'Yes, remove it'; $('#m-error').textContent = `${a.name} and its task history will go. Files in its folder stay.`; return; }
+    try { await window.resort.removeAgent(a.id); $('#maker').close(); } catch (e) { $('#m-error').textContent = e.message; remove.textContent = 'Remove agent'; }
+  };
+  $('#maker-form').onsubmit = async (e) => {
+    e.preventDefault();
+    const [provider, model] = brain.value.split('|');
+    const form = { name: $('#m-name').value, job: $('#m-job').value, role: $('#m-role').value, hat: $('#m-hat').value, color: $('#m-colors input:checked').value, web: $('#m-web').checked, commands: $('#m-commands').checked };
+    try {
+      if (a) await window.resort.editAgent(a.id, form, { provider, model }); else await arrived(await window.resort.addAgent(form, { provider, model }));
+      $('#maker').close();
+    } catch (err) { $('#m-error').textContent = err.message; }
+  };
+  $('#maker-form').oninput = () => { $('#m-error').textContent = ''; };
+  $('#maker').showModal(); $('#m-name').focus();
 }
 
 const put = (n, p, dy) => { n.style.display = p.on ? '' : 'none'; if (p.on) n.style.transform = `translate(${p.x}px, ${p.y}px) translate(-50%, ${dy})`; };
@@ -220,7 +273,6 @@ async function start() {
   state = await window.resort.state();
   world = new World($('#island'), active());
   for (const s of world.signs) { const n = el('div', { className: 'sign', textContent: s.title }); signs.push([n, s]); $('#labels').append(n); }
-  for (const a of active()) { const n = el('div', { className: 'tag' }, el('span'), el('b')); tags.set(a.id, n); $('#labels').append(n); }
   selected = active()[0].id; world.select(selected, false); draw(true);
   window.resort.onState((s) => { state = s; draw(); });
 

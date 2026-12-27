@@ -55,9 +55,13 @@ Leo works on a free model instead of your Claude account.
 Commands, and files anywhere else, always need your OK. A command you allow runs with your own Windows
 permissions, so read it first. "Allow all commands for this task" skips that check until the task ends.
 
-## Change or add an agent
+## Add, edit or remove an agent
 
-Edit `src/main/agents.js`. An entry with `active: true` gets a character, a folder and a task box.
+Press **Add agent**. Pick a ready-made one, or make your own: name, job, colour, instructions, model and what it may do.
+You can add 8, and up to 4 work at the same time. **Edit** under an agent's name changes or removes it; its files stay in its folder.
+
+- Running commands always asks you first. Web search and commands need Claude.
+- The Reporter may read, but not change, the other agents' folders. The app also gives it a list of finished tasks.
 
 ## Work on the code
 

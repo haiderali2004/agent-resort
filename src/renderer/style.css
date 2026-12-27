@@ -34,7 +34,7 @@ button:hover { background: #dbeeee; }
 .tag.failed span { background: var(--coral); color: #fff; }
 
 #crew { position: absolute; left: 16px; right: 16px; bottom: 16px; display: flex; gap: 10px; overflow-x: auto; padding: 4px; }
-#crew button { flex: 0 1 236px; min-width: 176px; display: grid; grid-template-columns: 34px minmax(0, 1fr); gap: 0 10px; text-align: left; border-radius: var(--round); background: var(--panel); padding: 10px 12px; font-weight: 400; }
+#crew button { flex: 0 1 236px; min-width: 158px; display: grid; grid-template-columns: 34px minmax(0, 1fr); gap: 0 10px; text-align: left; border-radius: var(--round); background: var(--panel); padding: 10px 12px; font-weight: 400; }
 #crew button[aria-pressed=true] { box-shadow: 0 0 0 3px var(--ink); }
 .dot { grid-row: span 2; align-self: center; width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; font: 600 16px Fredoka, sans-serif; color: var(--ink); }
 #crew .name { font-size: 16px; line-height: 1.25; }
@@ -80,6 +80,7 @@ textarea, #settings input, #settings select { width: 100%; min-width: 0; border:
 #ask-note { margin: 0; font-size: 13px; color: var(--soft); min-height: 20px; }
 .brain { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 8px; margin-top: 10px; font-size: 14px; }
 .brain select { width: 100%; border: 1px solid #a9c6ca; border-radius: 8px; padding: 5px 8px; background: #fff; }
+.brain .wide { grid-column: 1 / -1; font-size: 13px; }
 .brain p { margin: 0; color: var(--soft); }
 .key { flex-wrap: nowrap; }
 #settings #keys label { font-weight: 600; margin-top: 8px; }
@@ -93,6 +94,23 @@ textarea, #settings input, #settings select { width: 100%; min-width: 0; border:
 #names { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 12px; }
 #settings #names label { margin: 0; font-weight: 400; font-size: 13px; color: var(--soft); }
 #names input { margin-top: 2px; color: var(--ink); font-size: 15px; }
+
+#maker { width: min(520px, calc(100vw - 48px)); }
+#maker-form { display: grid; grid-template-columns: minmax(0, 1fr); justify-content: stretch; align-items: stretch; gap: 12px; margin: 0; }
+#maker-form input:not([type]), #maker-form select { width: 100%; border: 1px solid #a9c6ca; border-radius: 10px; padding: 9px 11px; background: #fff; }
+#maker-form label > :is(input, select, textarea) { display: block; margin-top: 4px; font-weight: 400; }
+#maker-form fieldset { border: 0; padding: 0; margin: 0; }
+#maker-form legend { font-weight: 700; font-size: 14px; padding: 0; margin-bottom: 6px; }
+#maker-form .check { display: flex; gap: 9px; align-items: center; font-weight: 400; font-size: 15px; padding: 3px 0; }
+#maker-form .check input { display: inline; margin: 0; width: 18px; height: 18px; accent-color: var(--sea); }
+.two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+#m-colors { display: flex; flex-wrap: wrap; gap: 8px; }
+#m-colors input { appearance: none; width: 32px; height: 32px; border-radius: 50%; margin: 0; cursor: pointer; border: 3px solid var(--panel); }
+#m-colors input:checked { box-shadow: 0 0 0 3px var(--ink); }
+.bad { color: var(--coral); font-weight: 600; margin: 0; } .bad:empty { display: none; }
+#list .own { display: flex; align-items: center; gap: 14px; background: var(--wash); border-radius: var(--round); padding: 12px 14px; }
+#list .own p { margin: 0; flex: 1; }
+#list li.can { grid-template-columns: 160px minmax(0, 1fr) auto; } #list li.can button { grid-column: 3; grid-row: 1 / span 2; align-self: center; }
 
 dialog { border: 0; border-radius: 18px; padding: 20px 22px; width: min(680px, calc(100vw - 48px)); max-height: 82vh; color: var(--ink); background: var(--panel); }
 dialog::backdrop { background: #0b2c3380; }
@@ -108,3 +126,4 @@ dialog h2 { font-size: 22px; }
 #toast { position: fixed; bottom: 118px; left: 16px; background: var(--coral); color: #fff; border-radius: 12px; padding: 10px 16px; max-width: 440px; font-weight: 600; visibility: hidden; }
 #toast.on { visibility: visible; }
 @media (max-width: 1100px) { body { grid-template-columns: minmax(0, 1fr) 330px; } #mode-note { order: 9; flex-basis: 100%; } }
+button:disabled { opacity: .5; cursor: default; }

@@ -182,3 +182,47 @@ test('service errors are explained, and a refused key is never kept', async () =
   assert.equal(PROVIDERS.zai.keyOk('0123456789abcdef0123456789abcdef.AbCdEfGhIjKlMnOp'), true);
   assert.equal(PROVIDERS.zai.keyOk('sk-or-v1-abcdefabcdefabcdef'), false);
 });
+
+test('add, edit and remove an agent; it survives a restart and keeps its files', async () => {
+  const { e, dir } = make();
+  const form = { name: 'Sana', job: 'Email writer!', role: 'You write short friendly emails.', color: '#5fa8e0', hat: 'cap', web: true, commands: false, readAll: true, tools: ['Bash'], id: '../../x' };
+  for (const bad of [{ name: '' }, { name: 'zara' }, { role: 'x' }, { color: 'red;}' }, { hat: 'crown' }]) assert.throws(() => e.addAgent({ ...form, ...bad }));
+  const id = e.addAgent({ ...form, readAll: false }, { provider: 'zai', model: 'glm-4.5-flash' });
+  assert.match(id, /^email-writer-[0-9a-f]{4}$/);
+  assert.deepEqual(e.agent(id).tools, ['Read', 'Write', 'Edit', 'Glob', 'Grep', 'WebSearch', 'WebFetch']);
+  const t = e.submit(id, 'hello'); assert.throws(() => e.removeAgent(id), /still has work/);
+  await until(() => task(e, t).status === 'done'); assert.deepEqual(task(e, t).files, ['practice-note.md']);
+  e.rename(id, 'Sara');
+  e.editAgent(id, { ...form, name: 'Sara', job: 'Letter writer', commands: true }, { provider: 'claude' });
+  assert.equal(e.agent(id).readAll, false); // the form cannot grant this
+  const { e: e2 } = make(dir), a = e2.agent(id);
+  assert.equal(a.name, 'Sara'); assert.equal(a.job, 'Letter writer'); assert.equal(a.brain.provider, 'claude'); assert.ok(a.tools.includes('Bash'));
+  assert.throws(() => e2.removeAgent('web'), /you added/); assert.throws(() => e2.editAgent('web', form), /you added/);
+  e2.removeAgent(id);
+  assert.throws(() => e2.agent(id)); assert.ok(!e2.tasks.some((x) => x.agentId === id)); assert.ok(fs.existsSync(path.join(dir, 'w', id, 'practice-note.md')));
+  assert.equal(make(dir).e.custom.length, 0);
+});
+
+test('ready-made agents: all six work, none twice, and the island has a limit', () => {
+  const { e } = make(); const ids = agents.filter((a) => a.needs === 'click').map((a) => a.id);
+  assert.equal(ids.length, 6);
+  for (const id of ids) e.addPreset(id);
+  assert.throws(() => e.addPreset('bugs'), /already/); assert.throws(() => e.addPreset('trading'), /not ready/); assert.throws(() => e.addPreset('constructor'), /not ready/);
+  const f = { job: 'x', role: 'You do something.', color: '#5fa8e0', hat: 'cap' };
+  e.addAgent({ ...f, name: 'A' }); e.addAgent({ ...f, name: 'B' });
+  assert.throws(() => e.addAgent({ ...f, name: 'C' }), /full/);
+  assert.equal(new Set(e.active().map((a) => a.name)).size, 12);
+});
+
+test('the reporter gets a fresh summary and may read, not write, the other folders', async () => {
+  let seen;
+  const { e, dir } = make(undefined, async ({ agent, cwd }) => { if (agent.readAll) seen = fs.readFileSync(path.join(cwd, 'recent-work.md'), 'utf8'); return { text: 'Built the menu page' }; });
+  const a = e.submit('web', 'make a menu'); await until(() => task(e, a).status === 'done');
+  const id = e.addPreset('reporter'), b = e.submit(id, 'report'); await until(() => task(e, b).status === 'done');
+  assert.match(seen, /Zara \(Website builder\): done, practice/); assert.match(seen, /Built the menu page/); assert.deepEqual(task(e, b).files, []);
+  const cwd = path.join(dir, 'w', id), all = path.join(dir, 'w');
+  assert.equal(autoAllowed('Read', { file_path: '../web/index.html' }, cwd, all), true);
+  assert.equal(autoAllowed('Read', { file_path: '../../d.json' }, cwd, all), false);
+  assert.equal(autoAllowed('Write', { file_path: '../web/index.html' }, cwd, all), false);
+  assert.equal(autoAllowed('Read', { file_path: '../web/index.html' }, cwd), false);
+});

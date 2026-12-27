@@ -11,7 +11,7 @@ export const PLACES = {
   engine:   { angle: deg(309), title: 'Engine room' },
   desk:     { angle: deg(348), title: 'Front desk' },
 };
-const LOUNGE = [238, 270, 302, 206, 334, 174];
+const LOUNGE = [240, 270, 300, 210, 330, 180, 0, 150, 30, 120, 60, 90];
 
 const mats = new Map();
 const mat = (color, o = {}) => {
@@ -136,15 +136,32 @@ export class World {
 
     this.anim = []; this._island(); this.time = 0;
     this.people = new Map();
-    agents.forEach((a, i) => {
-      const m = character(a), angle = deg(LOUNGE[i % LOUNGE.length]);
-      m.root.scale.setScalar(1.22);
-      const p = { id: a.id, i, m, lounge: angle, place: 'pool', target: 'pool', path: [], visited: [], dwell: 0, phase: i * 1.7, blink: 2 + i };
-      this._lounger(angle, a.color); m.root.position.copy(polar(angle, 8.6)); m.root.rotation.y = faceCentre(angle);
-      s.add(m.root); this.people.set(a.id, p);
-    });
+    agents.forEach((a) => this.add(a));
     this.ray = new THREE.Raycaster();
     this.resize();
+  }
+
+  /** Bring someone to the island, or redraw them where they stand when their look changes. */
+  add(a) {
+    const old = this.people.get(a.id), m = character(a);
+    m.root.scale.setScalar(1.22);
+    let p = old;
+    if (old) { m.root.position.copy(old.m.root.position); m.root.rotation.copy(old.m.root.rotation); m.ring.visible = old.m.ring.visible; this._drop(old); }
+    else {
+      const used = new Set([...this.people.values()].map((x) => x.seat));
+      const seat = LOUNGE.findIndex((_, i) => !used.has(i)), angle = deg(LOUNGE[Math.max(0, seat)]);
+      this.count = (this.count || 0) + 1;
+      p = { id: a.id, i: this.count, seat, slot: 0, lounge: angle, place: 'pool', target: 'pool', path: [], visited: [], dwell: 0, phase: this.count * 1.7, blink: 1 + this.count };
+      m.root.position.copy(polar(angle, 8.6)); m.root.rotation.y = faceCentre(angle);
+      this.people.set(a.id, p);
+    }
+    p.m = m; p.look = a.color + a.hat; p.chair = this._lounger(p.lounge, a.color);
+    this.scene.add(m.root);
+  }
+  remove(id) { const p = this.people.get(id); if (!p) return; this._drop(p); this.people.delete(id); if (this.follow === id) this.overview(); }
+  _drop(p) {
+    for (const o of [p.m.root, ...p.chair]) { this.scene.remove(o); o.traverse((n) => n.geometry?.dispose()); }
+    p.m.hit.material.dispose(); p.m.ring.material.dispose();
   }
 
   _island() {
@@ -201,6 +218,7 @@ export class World {
     g.position.copy(polar(a, 8.6)); g.rotation.y = faceCentre(a); this.scene.add(g);
     const u = group(cyl(0.05, 0.05, 2.6, '#fff', 0, 1.3, 0, 6)); for (let i = 0; i < 8; i++) { const m = mesh(new THREE.ConeGeometry(1.35, 0.6, 3, 1, false, i * Math.PI / 4, Math.PI / 4), i % 2 ? '#fff' : colour, 0, 2.7, 0, { side: THREE.DoubleSide }); u.add(m); }
     u.position.copy(spot(a, 9.2, 1.5)); this.scene.add(u);
+    return [g, u];
   }
 
   _busy(place) { for (const p of this.people.values()) if (p.place === place && !p.path.length) return true; return false; }
@@ -208,7 +226,7 @@ export class World {
   // Paths: slot -> side of the bench -> ring road -> side of the next bench -> slot.
   _inPath(p, place) {
     if (place === 'pool') return [{ v: polar(p.lounge, RING), k: 'in' }, { v: spot(p.lounge, RING - 1, -1), k: 'in' }, { v: spot(p.lounge, 8.6, -1), k: 'in' }, { v: polar(p.lounge, 8.6), k: 'in' }];
-    const a = PLACES[place].angle, t = SLOTS[p.i % SLOTS.length], side = -SIDE;
+    const a = PLACES[place].angle, t = SLOTS[p.slot], side = -SIDE;
     return [{ v: spot(a, RING, side), k: 'in' }, { v: spot(a, DESK_R, side), k: 'in' }, { v: spot(a, DESK_R, t), k: 'in' }];
   }
   _ringTo(from, to) {
@@ -229,6 +247,9 @@ export class World {
     else if (p.path[0].k === 'out') out = p.path.filter((w) => w.k === 'out');
     else if (p.path[0].k === 'in') out = p.visited.slice().reverse().map((w) => ({ ...w, k: 'out' }));
     else out = [];
+    // Take a bench spot nobody else is using or walking to.
+    const taken = new Set([...this.people.values()].filter((q) => q !== p && (q.heading || q.place) === p.target).map((q) => q.slot));
+    p.slot = Math.max(0, SLOTS.findIndex((_, i) => !taken.has(i)));
     const start = out.length ? out[out.length - 1].v : p.m.root.position, into = this._inPath(p, p.target);
     p.path = [...out, ...this._ringTo(start, into[0].v), ...into]; p.visited = []; p.heading = p.target;
   }

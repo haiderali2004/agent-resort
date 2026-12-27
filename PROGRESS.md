@@ -17,27 +17,27 @@ Last updated: 2026-12-27
 - v0.3: installed Windows app with icon and shortcuts, Check for updates, standing notes per agent
 - v0.3.2: rename agents in Settings; two agents cannot share a name
 - v0.3.2: Z.ai as a second free service, now Leo's default. Services live in `src/main/providers.js`
+- v0.4: add, edit and remove agents in the app (`src/main/custom.js`), six ready-made ones, room for 12
 
 ## Tested
 - v0.3 packaged app on Linux: a full task through the real Claude Code program, update check, damaged and good downloads
-- `npm test`: 16 tests. Three of them drive the real Claude Code program against a fake local API
+- `npm test`: 19 tests. Three of them drive the real Claude Code program against a fake local API
 - The full app in Practice mode on Linux, checked with screenshots
-- The owner started v0.1 on Windows 10 with Node 26
+- The owner started v0.1 on Windows 10 with Node 26, and confirmed v0.3.2 works
 
 ## Not tested
-- The Windows installer on a real PC, and a real update from GitHub to a newer version
-- Real Z.ai and OpenRouter keys and models (tested against a fake server only)
+- A real OpenRouter key (tested against a fake server only)
+- The six ready-made agents on real tasks
 - Live mode with a real signed-in Claude account
 - On Windows: key encryption, notifications, opening files
 - Speed on a real graphics card or a weak PC
 
 ## Left to do
-0. Confirm an in-app update on the owner's PC (v0.3.1 is published, v0.3.2 is next). The v0.3.0 release has no update file: its upload failed halfway
 1. Run Live on the owner's PC and fix what shows up
-2. Next agents: Bug hunter, Scout, Reporter (Claude Code alone is enough)
+2. Try the six ready-made agents on real work and tune their instructions
 3. Boss agent that splits a goal between the others
 4. Agents passing work to each other
-5. Character creator in the app (today: edit `src/main/agents.js`)
+5. Video editor agent (needs FFmpeg)
 6. Outside services: images, video, 3D models, posting
 
 ## Decisions
@@ -56,6 +56,6 @@ Last updated: 2026-12-27
 - Work cut off by closing the app is never restarted by itself, because that would spend usage silently
 
 ## Known gaps
-- Each place has room for 4 characters and the pool for 6
+- Room for 12 agents, and 4 at one place
 - Closing the app stops running agents
 - Web pages are read without asking; treat what agents bring back as unchecked

@@ -22,7 +22,7 @@ function isInside(root, target) {
 }
 
 /** Files may be written freely in the agent's own folder. Everything else needs the user. */
-function autoAllowed(tool, input, cwd) {
+function autoAllowed(tool, input, cwd, readRoot = cwd) {
   const p = input.file_path || input.notebook_path || input.path;
   if (['Write', 'Edit', 'NotebookEdit'].includes(tool)) {
     if (!p) return false;
@@ -31,7 +31,7 @@ function autoAllowed(tool, input, cwd) {
     // These can change how later runs behave, so they are never silent.
     return !path.relative(cwd, full).split(path.sep).some((s) => ['.claude', '.git', '.vscode'].includes(s.toLowerCase()));
   }
-  if (['Read', 'Glob', 'Grep'].includes(tool)) return isInside(cwd, path.resolve(cwd, p || '.'));
+  if (['Read', 'Glob', 'Grep'].includes(tool)) return isInside(readRoot, path.resolve(cwd, p || '.'));
   return ['WebSearch', 'WebFetch', 'TodoWrite'].includes(tool);
 }
 
@@ -85,7 +85,7 @@ function createClaudeRunner({ env, maxTurns = 80, getKey = () => '', findProgram
           env: { ...process.env, ...env, ...(free && providerEnv({ id: free, key, model, base: serviceBase[free], configDir: serviceDir(free) })) },
           stderr: (d) => { stderr = (stderr + d).slice(-4000); },
           canUseTool: async (tool, input) => {
-            if (autoAllowed(tool, input, cwd)) return { behavior: 'allow', updatedInput: input };
+            if (autoAllowed(tool, input, cwd, agent.readAll ? path.dirname(cwd) : cwd)) return { behavior: 'allow', updatedInput: input };
             const ok = await on.approve(tool, input, detailFor(tool, input));
             return ok
               ? { behavior: 'allow', updatedInput: input }

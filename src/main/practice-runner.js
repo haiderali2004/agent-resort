@@ -40,7 +40,7 @@ function createPracticeRunner({ stepMs = 4500 } = {}) {
       const t = setTimeout(() => { signal.removeEventListener('abort', stop); res(); }, stepMs);
       signal.addEventListener('abort', stop, { once: true });
     });
-    for (const [kind, a, b] of SCRIPTS[agent.id] || SCRIPTS.research) {
+    for (const [kind, a, b] of SCRIPTS[agent.id] || SCRIPTS.helper) {
       await wait();
       if (kind === 'say') on.say(a);
       else if (kind === 'tool') on.tool(a, b);
@@ -48,7 +48,7 @@ function createPracticeRunner({ stepMs = 4500 } = {}) {
       else on.say('No problem, I will finish without that.');
     }
     await wait();
-    const file = FILES[agent.id] || FILES.research;
+    const file = FILES[agent.id] || FILES.helper;
     const safe = task.prompt.replace(/[<>&]/g, ' ');
     const text = `PRACTICE FILE. No AI was used to make this.\n\nTask given to ${agent.name}: ${safe}\n`;
     fs.writeFileSync(path.join(cwd, file), file.endsWith('.html') ? `<!doctype html><meta charset="utf-8"><title>Practice file</title><pre>${text}</pre>` : text);
