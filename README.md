@@ -75,7 +75,7 @@ Add him from **Add agent**. Tell him what you want and, if you like, who should 
 ## The Image maker
 
 1. At dash.cloudflare.com open Workers AI > Use REST API, make a token, and copy the Account ID
-2. In the app: Settings > Cloudflare, for pictures
+2. In the app: Settings > Cloudflare, for pictures and captions
 3. Add the Image maker from **Add agent** and describe a picture
 
 - Shapes: square, portrait (4:5), pin (2:3), story (9:16) and wide (16:9)
@@ -95,3 +95,16 @@ The logs stay on this computer and are never deleted by the app, so clear old on
 - `npm test` runs all tests. No account is needed.
 - To release: raise the version in `package.json`, push to `main`, then on GitHub open Actions > Release > Run workflow.
   GitHub builds the installer and publishes it.
+
+## The Video editor
+
+1. Install FFmpeg: open Command Prompt as administrator and run `choco install ffmpeg -y`
+2. Add the Video editor from **Add agent**, press **Attach**, pick a video and say which clips you want
+
+- It cuts clips, makes them vertical or square, adds captions and a short title, and evens out the sound. It never changes the original.
+- Captions and transcripts send the sound of that part to Cloudflare, using the same free daily allowance as pictures. Cutting without captions stays on your PC.
+- It cannot download from links, join clips or add music yet.
+
+## Word and PDF files
+
+Every agent can save Word and PDF files. Attached files can be read without a question; any other file outside the agent's folder still needs your OK.

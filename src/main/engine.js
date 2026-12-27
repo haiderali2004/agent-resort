@@ -18,7 +18,8 @@ const ACTIVE = new Set(['queued', 'running', 'waiting']);
 
 // Which place on the island a tool belongs to.
 function stationForTool(tool) {
-  if (['Write', 'Edit', 'NotebookEdit', 'mcp__resort__make_image'].includes(tool)) return 'workshop';
+  if (['Write', 'Edit', 'NotebookEdit', 'mcp__resort__make_image', 'mcp__resort__save_document'].includes(tool)) return 'workshop';
+  if (/^mcp__resort__(make_clip|get_transcript|video_info|look_at|check_audio)$/.test(tool)) return 'engine';
   if (['Read', 'Glob', 'Grep', 'WebSearch', 'WebFetch'].includes(tool)) return 'library';
   if (/^(Bash|PowerShell|KillShell|BashOutput|TaskOutput|TaskStop)$/.test(tool)) return 'engine';
   return 'gazebo';
@@ -37,6 +38,11 @@ function describeTool(tool, input = {}) {
     case 'WebSearch': return `Searching the web: ${cut(input.query, 60)}`;
     case 'WebFetch': return `Reading ${cut(input.url, 60)}`;
     case 'Bash': case 'PowerShell': return `Running ${cut(input.command, 70)}`;
+    case 'mcp__resort__save_document': return `Writing ${cut(input.title || input.file_name, 60)}`;
+    case 'mcp__resort__make_clip': return `Cutting ${cut(input.file_name, 50)}`;
+    case 'mcp__resort__get_transcript': return `Listening to ${base(input.file)}`;
+    case 'mcp__resort__video_info': case 'mcp__resort__look_at': return `Looking at ${base(input.file)}`;
+    case 'mcp__resort__check_audio': return `Checking the sound of ${base(input.file)}`;
     case 'mcp__resort__make_image': return `Painting: ${cut(input.prompt, 60)}`;
     case 'mcp__resort__ask_agents': return 'Giving out work';
     default: return `Using ${tool}`;
@@ -185,7 +191,7 @@ class Engine extends EventEmitter {
   editAgent(agentId, form, brain) {
     const a = this.agent(agentId), i = this.custom.findIndex((c) => c.id === agentId);
     if (i < 0) throw new Error('Only agents you added can be edited.');
-    const old = this.custom[i], def = cleanDef({ ...form, readAll: old.readAll, lead: old.lead, keeper: old.keeper, images: old.images, preset: old.preset, hint: old.hint }, agentId);
+    const old = this.custom[i], def = cleanDef({ ...form, readAll: old.readAll, lead: old.lead, keeper: old.keeper, images: old.images, video: old.video, preset: old.preset, hint: old.hint }, agentId);
     this._nameFree(def.name, agentId);
     this.custom[i] = def; delete this.names[agentId];
     Object.assign(a, toAgent(def));
@@ -250,9 +256,11 @@ class Engine extends EventEmitter {
   /** Forget the conversation so the next task starts fresh. Files stay. */
   newConversation(agentId) { this.agent(agentId); delete this.sessions[agentId]; for (const p of Object.keys(PROVIDERS)) delete this.sessions[`${agentId}:${p}`]; this._changed(true); }
 
-  submit(agentId, prompt) { return this._enqueue(agentId, prompt, this.settings.mode).id; }
+  /** `attached` are full paths the user picked. The agent may read those without asking again. */
+  submit(agentId, prompt, attached = []) { return this._enqueue(agentId, prompt, this.settings.mode, { attached: attached.slice(0, 10) }).id; }
 
   _enqueue(agentId, prompt, mode, extra = {}) {
+    if (!extra.attached?.length) delete extra.attached;
     const { brain, name } = this.agent(agentId);
     prompt = String(prompt || '').trim();
     if (!prompt) throw new Error('The task is empty');
@@ -272,13 +280,13 @@ class Engine extends EventEmitter {
   _team() {
     return this.active().filter((a) => !a.lead).map((a) => ({
       name: a.name, job: a.job,
-      can: ['write files', a.images && 'make pictures', a.tools.includes('WebSearch') && a.brain.provider === 'claude' && 'search the web', a.tools.includes('Bash') && a.brain.provider === 'claude' && 'run commands'].filter(Boolean).join(', '),
+      can: ['write files', a.images && 'make pictures', a.video && 'cut videos and add captions', 'save Word and PDF files', a.tools.includes('WebSearch') && a.brain.provider === 'claude' && 'search the web', a.tools.includes('Bash') && a.brain.provider === 'claude' && 'run commands'].filter(Boolean).join(', '),
     }));
   }
 
   /** Copy "Name/file" into another agent's folder. Returns the new relative paths. */
-  _handOver(refs, to) {
-    return (refs || []).slice(0, 20).map((ref) => {
+  _handOver(refs, to, lead) {
+    return (refs || []).slice(0, 20).filter((r) => !lead.attached?.includes(String(r))).map((ref) => {
       const [, who, rel] = /^([^/\\]+)[/\\](.+)$/.exec(String(ref)) || [];
       const from = who && this.active().find((a) => a.name.toLowerCase() === who.trim().toLowerCase());
       if (!from) throw new Error(`"${ref}" is not a known file. Write it as Name/file, with the agent's name.`);
@@ -305,9 +313,9 @@ class Engine extends EventEmitter {
       if ((lead.handouts = (lead.handouts || 0) + 1) > MAX_HANDOUTS) return async () => `### ${to.name}: not started. One instruction can give out ${MAX_HANDOUTS} jobs at most. Report what is done and what is left.`;
       let kid;
       try {
-        const got = this._handOver(job.files, to);
+        const got = this._handOver(job.files, to, lead);
         const extra = got.length ? `\n\nFiles for this task: ${got.join(', ')}` : '';
-        kid = this._enqueue(to.id, `${String(job.task || '').trim()}${extra}`, lead.mode, { parentId: lead.id, askedBy: leadName, handed: got });
+        kid = this._enqueue(to.id, `${String(job.task || '').trim()}${extra}`, lead.mode, { parentId: lead.id, askedBy: leadName, handed: got, attached: (lead.attached || []).filter((f) => job.files?.includes(f)) });
       } catch (e) { return async () => `### ${to.name}: could not start. ${e.message}`; }
       kids.push(to.name);
       this._log(lead, 'tool', `Asked ${to.name}: ${kid.prompt.slice(0, 300)}`);
@@ -408,14 +416,17 @@ class Engine extends EventEmitter {
       },
       team: () => this._team(),
       handOut: (jobs) => this._handOut(task, jobs, ctrl.signal),
-      /** Save a finished picture under a free name in the agent's own folder. Returns that name. */
       canPaint: () => { task.pictures = (task.pictures || 0) + 1; return task.pictures <= MAX_PICTURES ? null : `This task already made ${MAX_PICTURES} pictures, which is the most for one task.`; },
-      savePicture: (name, { data, ext }) => {
-        const clean = String(name || 'picture').toLowerCase().replace(/\.[a-z0-9]{1,4}$/, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 50) || 'picture';
+      saveFile: (name, ext, data) => { const p = on.reserve(name, ext); fs.writeFileSync(p.full, data); return p.rel; },
+      attached: (full) => !!task.attached?.some((f) => path.resolve(f) === full),
+      progress: (station, label) => { if (task.status === 'running') { this._place(agent.id, station, label); this._changed(); } },
+      /** Claim a free file name in the agent's own folder, so nothing is ever overwritten. */
+      reserve: (name, ext) => {
+        const clean = String(name || 'file').toLowerCase().replace(/\.[a-z0-9]{1,4}$/, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 50) || 'file';
         fs.mkdirSync(cwd, { recursive: true });
         for (let i = 1; ; i++) {
           const file = `${clean}${i > 1 ? `-${i}` : ''}.${ext}`;
-          try { fs.writeFileSync(path.join(cwd, file), data, { flag: 'wx' }); return file; } catch (e) { if (e.code !== 'EEXIST') throw e; }
+          try { fs.writeFileSync(path.join(cwd, file), '', { flag: 'wx' }); return { rel: file, full: path.join(cwd, file) }; } catch (e) { if (e.code !== 'EEXIST') throw e; }
         }
       },
       problem: (text) => { this._log(task, 'problem', text); this._changed(); },

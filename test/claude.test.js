@@ -6,6 +6,7 @@ const http = require('http'), fs = require('fs'), os = require('os'), path = req
 const { Engine } = require('../src/main/engine');
 const { createClaudeRunner } = require('../src/main/claude-runner');
 const agents = require('../src/main/agents');
+const { findFfmpeg, probe } = require('../src/main/video');
 const named = (e, preset, name) => { const id = e.addPreset(preset); e.rename(id, name); return id; };
 const until = async (fn, ms = 60000) => { const t = Date.now(); while (!fn()) { if (Date.now() - t > ms) throw new Error('timed out'); await new Promise((r) => setTimeout(r, 20)); } };
 
@@ -34,13 +35,14 @@ function fakeApi(reply) {
   return new Promise((r) => server.listen(0, '127.0.0.1', () => r({ server, seen, all, url: `http://127.0.0.1:${server.address().port}` })));
 }
 
-const painted = [], PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+const heard = [], painted = [], PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
 async function setup(reply) {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'resort-live-')));
   const api = await fakeApi((j, n) => reply(j, n, dir));
   const env = { ANTHROPIC_BASE_URL: api.url, ANTHROPIC_API_KEY: 'fake', ANTHROPIC_AUTH_TOKEN: undefined, CLAUDE_CODE_OAUTH_TOKEN: undefined, CLAUDE_CONFIG_DIR: path.join(dir, 'cfg'),
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1', NO_PROXY: '127.0.0.1', no_proxy: '127.0.0.1', CLAUDE_CODE_MAX_RETRIES: '0' };
-  const e = new Engine({ agents, dataFile: path.join(dir, 'd.json'), workspace: path.join(dir, 'w'), runners: { live: createClaudeRunner({ env, paint: async (o) => { painted.push(o); if (/fail/.test(o.prompt)) throw new Error('Today is used up'); return { data: PNG, ext: 'png', width: 1024, height: 1024 }; }, getKey: (id) => `${id}-test-key-123456`, serviceBase: { openrouter: api.url, zai: api.url }, serviceDir: (id) => path.join(dir, id) }) } });
+  const extra = { hear: async (o) => { heard.push(o); return 'This is the best moment of the stream.'.split(' ').map((text, i) => ({ text, start: 0.2 + i * 0.3, end: 0.45 + i * 0.3 })); }, pdf: async (html) => Buffer.from(`%PDF ${html.length}`), ffmpeg: () => findFfmpeg() };
+  const e = new Engine({ agents, dataFile: path.join(dir, 'd.json'), workspace: path.join(dir, 'w'), runners: { live: createClaudeRunner({ ...extra, env, paint: async (o) => { painted.push(o); if (/fail/.test(o.prompt)) throw new Error('Today is used up'); return { data: PNG, ext: 'png', width: 1024, height: 1024 }; }, getKey: (id) => `${id}-test-key-123456`, serviceBase: { openrouter: api.url, zai: api.url }, serviceDir: (id) => path.join(dir, id) }) } });
   e.setSettings({ mode: 'live' });
   return { dir, api, e };
 }
@@ -166,5 +168,47 @@ test('a continued conversation hears about new team members, notes and roles, on
     e.setNotes(boss, 'Always answer in Urdu.'); assert.match(await run(boss, 'four'), /Always answer in Urdu/);
     delete e.briefs[boss]; assert.equal(times(await run(boss, 'five'), 'instructions changed'), 3); // conversations from before this fix
     e.newConversation(boss); assert.equal(times(await run(boss, 'six'), 'instructions changed'), 0);
+  } finally { e.close(); api.server.close(); }
+});
+
+test('every agent can save Word and PDF files, and reads attached files without asking', { timeout: 120000 }, async () => {
+  const { dir, api, e } = await setup((j, n, d) => ({
+    1: { type: 'tool_use', name: 'Read', input: { file_path: path.join(d, 'mine.txt') } },
+    2: { type: 'tool_use', name: 'mcp__resort__save_document', input: { content: '# Hi\n\n- a\n- b', title: 'Hi', format: 'both', file_name: 'my report' } },
+    3: { type: 'tool_use', name: 'Read', input: { file_path: path.join(d, 'other.txt') } },
+  })[n] || { type: 'text', text: 'done' });
+  try {
+    fs.writeFileSync(path.join(dir, 'mine.txt'), 'attached words'); fs.writeFileSync(path.join(dir, 'other.txt'), 'private words');
+    const i = e.submit('research', 'use my file', [path.join(dir, 'mine.txt')]), t = e.tasks.find((x) => x.id === i);
+    await until(() => e.approvals.size || t.status === 'failed'); assert.equal(e.approvals.size, 1, t.error);
+    assert.match(JSON.stringify(api.seen[1].messages), /attached words/);
+    const a = [...e.approvals.values()][0]; assert.match(a.detail, /other\.txt/); e.answer(a.id, 'deny');
+    await until(() => !['running', 'waiting'].includes(t.status)); assert.equal(t.status, 'done', t.error);
+    assert.equal(t.prompt, 'use my file'); assert.deepEqual([...t.files].sort(), ['my-report.docx', 'my-report.pdf']);
+    assert.equal(fs.readFileSync(path.join(dir, 'w/research/my-report.docx')).subarray(0, 2).toString(), 'PK');
+    assert.doesNotMatch(JSON.stringify(api.seen.at(-1).messages), /private words/);
+  } finally { e.close(); api.server.close(); }
+});
+
+test('Video editor: asks before opening a file, cuts with captions, pays for each minute once', { timeout: 180000, skip: !findFfmpeg() && 'FFmpeg is not here' }, async () => {
+  let call = () => ({ type: 'text', text: 'done' });
+  const { dir, api, e } = await setup((j) => /tool_result/.test(JSON.stringify(j.messages.at(-1))) ? { type: 'text', text: 'done' } : call());
+  try {
+    const src = path.join(dir, "it's a [test], 100%.mp4"), bins = findFfmpeg();
+    require('child_process').execFileSync(bins.ffmpeg, ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=s=640x360:r=25:d=6', '-f', 'lavfi', '-i', 'sine=d=6', '-shortest', src]);
+    const before = fs.readFileSync(src), id = named(e, 'editor', 'Video editor'); e.setBrain(id, { provider: 'claude' });
+    const run = async (name, input, files, decide) => { call = () => ({ type: 'tool_use', name: `mcp__resort__${name}`, input }); const i = e.submit(id, 'go', files), t = e.tasks.find((x) => x.id === i);
+      if (decide) { await until(() => e.approvals.size || t.status === 'failed'); e.answer([...e.approvals.values()][0].id, decide); }
+      await until(() => !['queued', 'running', 'waiting'].includes(t.status)); assert.equal(t.status, 'done', t.error); assert.equal(e.approvals.size, 0); return [t, JSON.stringify(api.seen.at(-1).messages.at(-1))]; };
+    const clip = { file: src, start: '0:01', end: '0:04.5', shape: 'vertical', captions: true, title: 'Wait for it', file_name: 'best' };
+    let [t, said] = await run('make_clip', clip, [], 'deny'); assert.deepEqual(t.files, []); assert.match(said, /said no/); assert.equal(heard.length, 0);
+    [t, said] = await run('get_transcript', { file: src }, [src]); assert.match(said, /best moment/); assert.equal(heard.length, 1); assert.equal(t.files.length, 1); assert.match(t.files[0], /transcript\.srt$/);
+    [t, said] = await run('make_clip', clip, [src]); assert.deepEqual(t.files, ['best.mp4']); assert.match(said, /Captions added/); assert.match(said, /"type":"image"/); assert.equal(heard.length, 1);
+    const i = await probe(bins, path.join(dir, 'w', id, 'best.mp4')); assert.deepEqual([i.width, i.height, Math.round(i.duration * 10)], [1080, 1920, 35]);
+    [t] = await run('make_clip', { ...clip, captions: false }, [src]); assert.notEqual(t.files[0], 'best.mp4');
+    [t, said] = await run('make_clip', { ...clip, start: '9:00', end: '9:30' }, [src]); assert.match(said, /starts after the end/); assert.deepEqual(t.files, []);
+    [t, said] = await run('check_audio', { file: src }, [src]); assert.match(said, /LUFS/);
+    [t, said] = await run('video_info', { file: path.join(dir, 'd.json') }, []); assert.match(said, /not a video/);
+    assert.ok(before.equals(fs.readFileSync(src)));
   } finally { e.close(); api.server.close(); }
 });

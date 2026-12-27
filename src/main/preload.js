@@ -7,7 +7,8 @@ const call = async (name, ...args) => {
 };
 contextBridge.exposeInMainWorld('resort', {
   state: () => call('state'),
-  submit: (agentId, prompt) => call('submit', agentId, prompt),
+  submit: (agentId, prompt, attached) => call('submit', agentId, prompt, attached),
+  pickFiles: () => call('pick-files'),
   stop: (taskId) => call('stop', taskId),
   answer: (id, decision) => call('answer', id, decision),
   settings: (patch) => call('settings', patch),

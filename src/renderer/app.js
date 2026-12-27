@@ -10,6 +10,9 @@ let state, world, selected, drafts = {}, openLogs = new Set(), tags = new Map(),
 let freeModels = null;
 async function loadFree() { if (freeModels || !state.services.find((s) => s.id === 'openrouter').hasKey) return; try { freeModels = await window.resort.freeModels(); drawWho(); } catch { /* offline: the automatic choice still works */ } }
 
+let attached = []; const clips = {};
+const fileName = (f) => f.split(/[\\/]/).pop();
+function drawAttached() { $('#attached').replaceChildren(...attached.map((f) => el('button', { type: 'button', textContent: `${fileName(f)}  ×`, title: `Remove ${f}`, onclick: () => { attached = attached.filter((x) => x !== f); drawAttached(); } }))); }
 const thumbs = new Map();
 let toastTimer;
 function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('on'), 6000); }
@@ -35,7 +38,7 @@ function doing(id) {
 }
 
 function select(id, follow = true) {
-  drafts[selected] = $('#prompt').value;
+  drafts[selected] = $('#prompt').value; clips[selected] = attached; attached = clips[id] || []; drawAttached();
   selected = id; $('#prompt').value = drafts[id] || '';
   world.select(id, follow); draw(true);
   $(`#crew [data-id="${id}"]`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
@@ -120,14 +123,14 @@ function taskView(t) {
   if (t.mode === 'practice') meta.append(el('span', { textContent: 'Practice' }));
   else if (t.brain && t.brain.provider !== 'claude') meta.append(el('span', { textContent: 'Free model' }));
   meta.append(live ? el('button', { textContent: t.status === 'queued' ? 'Cancel' : 'Stop', onclick: act(() => window.resort.stop(t.id)) })
-    : t.status !== 'done' ? el('button', { textContent: 'Try again', onclick: act(() => window.resort.submit(t.agentId, t.prompt)) }) : '');
-  const box = el('article', { className: 'task' }, el('h3', { textContent: t.prompt }), meta);
+    : t.status !== 'done' ? el('button', { textContent: 'Try again', onclick: act(() => window.resort.submit(t.agentId, t.prompt, t.attached || [])) }) : '');
+  const box = el('article', { className: 'task' }, el('h3', { textContent: t.prompt }), t.attached?.length ? el('p', { className: 'with', textContent: `With ${t.attached.map(fileName).join(', ')}` }) : '', meta);
   const log = () => el('ul', { className: 'log' }, ...t.log.map((l) => el('li', { className: l.kind, textContent: l.text })));
   if (t.result) box.append(el('p', { className: 'result', textContent: t.result }));
   if (t.error) box.append(el('p', { className: 'result bad', textContent: t.error }));
-  const pics = LIVE.has(t.status) ? [] : (t.files || []).filter((f) => /\.(png|jpe?g)$/i.test(f)).slice(0, 8);
+  const pics = LIVE.has(t.status) ? [] : (t.files || []).filter((f) => /\.(png|jpe?g|mp4)$/i.test(f)).slice(0, 8);
   if (pics.length) box.append(el('div', { className: 'pics' }, ...pics.map((f) => {
-    const b = el('button', { title: `Open ${f}`, onclick: act(() => window.resort.openFile(t.agentId, f)) }), img = el('img', { alt: f }); b.append(img);
+    const b = el('button', { className: /mp4$/i.test(f) ? 'film' : '', title: `Open ${f}`, onclick: act(() => window.resort.openFile(t.agentId, f)) }), img = el('img', { alt: f }); b.append(img);
     const key = `${t.agentId}/${f}/${t.endedAt}`, show = (src) => { if (src) img.src = src; else b.remove(); };
     if (thumbs.has(key)) show(thumbs.get(key)); else window.resort.thumb(t.agentId, f).catch(() => null).then((src) => { thumbs.set(key, src); show(src); });
     return b;
@@ -176,7 +179,7 @@ function cloudflareBox() {
     save.disabled = false;
   };
   remove.onclick = async () => { try { await window.resort.removeKey('cloudflare'); note.textContent = 'Removed.'; remove.hidden = true; } catch (e) { note.textContent = e.message; } };
-  return [el('label', { htmlFor: 'cf-account', textContent: 'Cloudflare, for pictures' }), el('div', { className: 'cf' }, account, token), el('div', { className: 'row' }, save, remove), note];
+  return [el('label', { htmlFor: 'cf-account', textContent: 'Cloudflare, for pictures and captions' }), el('div', { className: 'cf' }, account, token), el('div', { className: 'row' }, save, remove), note];
 }
 
 const KEY_PAGE = { zai: 'z.ai/manage-apikey/apikey-list', openrouter: 'openrouter.ai/settings/keys' };
@@ -316,6 +319,7 @@ async function start() {
   canvas.addEventListener('pointermove', (e) => canvas.classList.toggle('over', !e.buttons && !!world.pick(e.clientX, e.clientY)));
   new ResizeObserver(() => { world.resize(); world.render(); drawLabels(); }).observe($('#stage'));
 
+  $('#attach').onclick = act(async () => { const got = await window.resort.pickFiles(); attached = [...new Set([...attached, ...got])].slice(0, 10); drawAttached(); $('#prompt').focus(); });
   $('#find').oninput = drawCrew;
   $('#find').onkeydown = (e) => { if (e.key === 'Enter') $('#crew button')?.click(); if (e.key === 'Escape') { e.target.value = ''; drawCrew(); } };
   $('#crew').addEventListener('wheel', (e) => { if (!e.deltaX) { $('#crew').scrollLeft += e.deltaY; e.preventDefault(); } }, { passive: false });
@@ -333,7 +337,7 @@ async function start() {
   });
   $('#ask').onsubmit = async (e) => {
     e.preventDefault(); const box = $('#prompt'), text = box.value.trim(); if (!text) { box.focus(); return; }
-    if (await act(() => window.resort.submit(selected, text))()) { box.value = ''; $('#ask-note').textContent = ''; }
+    if (await act(() => window.resort.submit(selected, text, attached))()) { box.value = ''; attached = []; drawAttached(); $('#ask-note').textContent = ''; }
   };
   $('#prompt').onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); $('#ask').requestSubmit(); } };
   setInterval(() => { drawCrew(); for (const n of document.querySelectorAll('[data-live]')) { const t = state.tasks.find((x) => x.id === n.dataset.live); if (t) n.textContent = duration(t); } }, 1000);

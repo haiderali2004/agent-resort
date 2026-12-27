@@ -20,12 +20,12 @@ function explain(status, body) {
   const first = body?.errors?.[0] || {}, code = Number(first.code), text = String(first.message || '').slice(0, 200), raw = text ? ` (${text})` : '';
   if (code === 3036) return 'Today\'s free Cloudflare allowance is used up. It starts again at 00:00 UTC, which is 5 in the morning in Pakistan.';
   if (code === 3040) return 'Cloudflare is busy right now. Try again in a minute.';
-  if (code === 5035) return 'Cloudflare now wants a paid plan for this picture model. Do not upgrade for this; the free offer may have changed.';
-  if (code === 5007 || code === 3042) return `Cloudflare no longer has this picture model.${raw}`;
+  if (code === 5035) return 'Cloudflare now wants a paid plan for this model. Do not upgrade for this; the free offer may have changed.';
+  if (code === 5007 || code === 3042) return `Cloudflare no longer has this model.${raw}`;
   if (status === 401 || status === 403 || [9109, 10000, 6003, 6111].includes(code)) return `Cloudflare did not accept the token for this account.${raw}`;
-  if (/nsfw|safety|flagged|moderat/i.test(text)) return `Cloudflare refused this picture for safety reasons.${raw}`;
+  if (/nsfw|safety|flagged|moderat/i.test(text)) return `Cloudflare refused this for safety reasons.${raw}`;
   if (status === 429) return `Cloudflare is limiting requests right now. Try again in a minute.${raw}`;
-  return `Cloudflare could not make the picture. It answered ${status}.${raw}`;
+  return `Cloudflare could not do this. It answered ${status}.${raw}`;
 }
 
 const kindOf = (b) => (b[0] === 0xff && b[1] === 0xd8 ? 'jpg' : b.subarray(1, 4).toString() === 'PNG' ? 'png' : b.subarray(8, 12).toString() === 'WEBP' ? 'webp' : null);
@@ -66,4 +66,4 @@ async function checkCloudflare({ account, token, base = BASE }) {
   throw new Error('Cloudflare did not accept this pair, so it was not saved. Check that the token was made on the Workers AI page of the same account.');
 }
 
-module.exports = { MODEL, SHAPES, paint, checkCloudflare, accountOk, tokenOk, explain };
+module.exports = { BASE, call, MODEL, SHAPES, paint, checkCloudflare, accountOk, tokenOk, explain };

@@ -206,12 +206,12 @@ test('add, edit and remove an agent; it survives a restart and keeps its files',
 
 test('ready-made agents: all work, none twice, and the island has a limit', () => {
   const { e } = make(); const ids = agents.filter((a) => a.needs === 'click').map((a) => a.id);
-  assert.equal(ids.length, 14);
+  assert.equal(ids.length, 15);
   for (const id of ids) { const one = make().e, a = one.agent(one.addPreset(id)); assert.equal(a.brain.provider === 'zai', !!agents.find((x) => x.id === id).free); assert.ok(a.brain.provider === 'claude' || !(a.web || a.commands)); }
   for (const id of ids) e.addPreset(id);
   assert.throws(() => e.addPreset('bugs'), /already/); assert.throws(() => e.addPreset('trading'), /not ready/); assert.throws(() => e.addPreset('constructor'), /not ready/);
   const f = { job: 'x', role: 'You do something.', color: '#5fa8e0', hat: 'cap' };
-  for (let i = 0; i < 6; i++) e.addAgent({ ...f, name: 'Agent ' + i });
+  for (let i = 0; i < 5; i++) e.addAgent({ ...f, name: 'Agent ' + i });
   assert.throws(() => e.addAgent({ ...f, name: 'C' }), /full/);
   assert.equal(new Set(e.active().map((a) => a.name)).size, 24);
 });
@@ -315,11 +315,11 @@ test('pictures: right request, clear errors, and only one model', async () => {
 
 test('image maker needs its key in live mode, names files safely and never overwrites', async () => {
   let names, over;
-  const { e, dir } = make(undefined, async ({ on }) => { names = ['../../Red Chair!.png', 'red chair', ''].map((n) => on.savePicture(n, { data: JPG, ext: 'jpg' })); for (let i = 0; i < 9; i++) over = on.canPaint(); return { text: 'ok' }; });
+  const { e, dir } = make(undefined, async ({ on }) => { names = ['../../Red Chair!.png', 'red chair', ''].map((n) => on.saveFile(n, 'jpg', JPG)); for (let i = 0; i < 9; i++) over = on.canPaint(); return { text: 'ok' }; });
   const id = named(e, 'images', 'Layla'); e.hasKey = (k) => k !== 'cloudflare'; e.setSettings({ mode: 'live' });
   assert.throws(() => e.submit(id, 'x'), /Cloudflare details/); e.hasKey = () => true;
   const t = e.submit(id, 'x'); await until(() => task(e, t).status === 'done');
-  assert.deepEqual(names, ['red-chair.jpg', 'red-chair-2.jpg', 'picture.jpg']); assert.match(over, /8 pictures/); assert.equal(task(e, t).files.length, 3);
+  assert.deepEqual(names, ['red-chair.jpg', 'red-chair-2.jpg', 'file.jpg']); assert.match(over, /8 pictures/); assert.equal(task(e, t).files.length, 3);
   assert.match(e._team().find((a) => a.name === 'Layla').can, /make pictures/); assert.ok(!fs.existsSync(path.join(dir, 'Red Chair!.png')));
 });
 
@@ -327,4 +327,22 @@ test('names: ready-made agents use their job, 30 letters fit, and old cut names 
   const { e, dir } = make(); const id = e.addPreset('listings'); assert.equal(e.agent(id).name, 'Product listing writer');
   e.rename(id, 'Product listing writ'); const c = e.addPreset('clips'); e.rename(c, 'My own name');
   const { e: e2 } = make(dir); assert.equal(e2.agent(id).name, 'Product listing writer'); assert.equal(e2.agent(c).name, 'My own name');
+});
+
+test('video helpers: finds FFmpeg from Chocolatey, reads times, groups captions safely', () => {
+  const V = require('../src/main/video'), dir = 'C:\\ProgramData\\chocolatey\\lib\\ffmpeg\\tools\\ffmpeg\\bin\\';
+  assert.equal(V.findFfmpeg({ platform: 'win32', env: { ProgramData: 'C:\\ProgramData', Path: '' }, exists: (f) => f.startsWith(dir) }).ffmpeg, `${dir}ffmpeg.exe`);
+  assert.equal(V.findFfmpeg({ platform: 'win32', env: {}, exists: () => false }), null);
+  assert.equal(V.seconds('1:02:03.5'), 3723.5); assert.equal(V.seconds('83'), 83); assert.throws(() => V.seconds('soon'), /not a time/); assert.throws(() => V.seconds(-1));
+  const w = ['One', 'two.', 'Three'].map((text, i) => ({ text, start: 10 + i, end: 10.5 + i }));
+  assert.deepEqual(V.cues(w, 10, 20, 4).map((g) => g.map((x) => x.text).join(' ')), ['One two.', 'Three']);
+  assert.match(V.toSrt(w, 10, 20), /00:00:10,000 --> 00:00:11,500\nOne two/);
+  assert.doesNotMatch(V.subtitles({ width: 1080, height: 1920, hook: '{\\p1}x', length: 5 }), /\{\\p1/);
+});
+
+test('documents: raw HTML and unsafe links never become live', async () => {
+  const D = require('../src/main/documents');
+  const h = await D.toHtml('# A\n\n<script>x()</script>\n\n[a](javascript:x) [b](https://b.com) ![p](http://t.co/x.png)', 'A');
+  assert.doesNotMatch(h, /<script|javascript:|<img/); assert.match(h, /href="https:\/\/b\.com"/);
+  assert.equal((await D.toDocx('# A\n\n| a | b |\n|---|---|\n| 1 | 2 |')).subarray(0, 2).toString(), 'PK');
 });

@@ -75,6 +75,10 @@ button:hover { background: #dbeeee; }
 .pics { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 8px; margin: 8px 0; }
 .pics button { padding: 0; border-radius: 12px; overflow: hidden; background: var(--wash); min-height: 60px; }
 .pics img { width: 100%; max-height: 340px; object-fit: contain; display: block; }
+.pics .film { position: relative; } .pics .film::after { content: ''; position: absolute; inset: 0; margin: auto; width: 46px; height: 46px; border-radius: 50%; background: #12343bd0; clip-path: circle(50%); } .pics .film::before { content: ''; position: absolute; z-index: 1; left: calc(50% + 2px); top: 50%; translate: -50% -50%; border: solid transparent; border-width: 10px 0 10px 16px; border-left-color: #fff; }
+#attached { display: flex; flex-wrap: wrap; gap: 6px; } #attached:empty { display: none; }
+#attached button { font-size: 13px; padding: 3px 11px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.with { margin: 6px 2px 0; font-size: 13px; color: var(--soft); overflow-wrap: anywhere; }
 .cf { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 8px; }
 .files { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
 .files button { font-size: 13px; padding: 4px 11px; white-space: normal; overflow-wrap: anywhere; text-align: left; border-radius: 10px; }
@@ -86,6 +90,7 @@ details summary { cursor: pointer; font-size: 13px; color: var(--soft); font-wei
 label { font-weight: 700; font-size: 14px; }
 textarea, #settings input, #settings select { width: 100%; min-width: 0; border: 1px solid #a9c6ca; border-radius: 10px; padding: 9px 11px; background: #fff; resize: none; }
 ::placeholder { color: #5d7a82; opacity: 1; }
+#ask .row button { padding: 7px 12px; }
 #ask-note { margin: 0; font-size: 13px; color: var(--soft); min-height: 20px; }
 .brain { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 8px; margin-top: 10px; font-size: 14px; }
 .brain select { width: 100%; border: 1px solid #a9c6ca; border-radius: 8px; padding: 5px 8px; background: #fff; }

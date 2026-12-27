@@ -1,10 +1,13 @@
 'use strict';
-const { app, BrowserWindow, ipcMain, shell, Notification, session, clipboard, nativeImage } = require('electron');
+const { app, BrowserWindow, ipcMain, shell, Notification, session, clipboard, nativeImage, dialog } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { Engine } = require('./engine');
 const { KeyStore } = require('./key-store');
 const { paint, checkCloudflare, accountOk, tokenOk } = require('./images');
+const { transcribe } = require('./speech');
+const { findFfmpeg } = require('./video');
+const { htmlToPdf } = require('./pdf');
 const { PROVIDERS, provider, checkKey } = require('./providers');
 const { createClaudeRunner } = require('./claude-runner');
 const { isInside } = require('./inside');
@@ -19,7 +22,7 @@ if (!app.requestSingleInstanceLock()) app.quit();
 
 let win, engine;
 // Opening these runs nothing by itself. Anything else is only shown in its folder.
-const SAFE_TO_OPEN = new Set(['.html', '.htm', '.md', '.txt', '.csv', '.json', '.svg', '.png', '.jpg', '.jpeg', '.webp', '.gif', '.pdf', '.css']);
+const SAFE_TO_OPEN = new Set(['.html', '.htm', '.md', '.txt', '.csv', '.json', '.svg', '.png', '.jpg', '.jpeg', '.webp', '.gif', '.pdf', '.css', '.docx', '.srt', '.mp4', '.mov', '.webm', '.mkv', '.mp3', '.wav', '.m4a']);
 
 function createWindow() {
   win = new BrowserWindow({
@@ -44,12 +47,13 @@ app.whenReady().then(() => {
   keys.cloudflare = new KeyStore(inData('cloudflare.key'), 'Cloudflare', { allowPlain: TEST });
   const cloudBase = (TEST && process.env.AGENT_RESORT_SERVICE) || undefined;
   const paintWithKey = (o) => { const saved = keys.cloudflare.get(); if (!saved) throw new Error('The Cloudflare details are missing. The user can add them in Settings.'); return paint({ ...o, ...JSON.parse(saved), base: cloudBase }); };
+  const hear = (o) => { const saved = keys.cloudflare.get(); if (!saved) throw new Error('Captions and transcripts need the Cloudflare details in Settings.'); return transcribe({ ...o, ...JSON.parse(saved), base: cloudBase }); };
   engine = new Engine({
     hasKey: (id) => keys[id].has(),
     agents: require('./agents'),
     dataFile: path.join(app.getPath('userData'), 'resort.json'),
     workspace: home ? path.join(home, 'workspace') : path.join(app.getPath('documents'), 'Agent Resort'),
-    runners: { practice: createPracticeRunner({ stepMs: Number(process.env.AGENT_RESORT_STEP) || 4500 }), live: createClaudeRunner({ paint: paintWithKey, findProgram: () => (app.isPackaged ? findClaude() : undefined), getKey: (id) => keys[id].get(), serviceBase, serviceDir: (id) => inData(`${id}-sessions`) }) },
+    runners: { practice: createPracticeRunner({ stepMs: Number(process.env.AGENT_RESORT_STEP) || 4500 }), live: createClaudeRunner({ paint: paintWithKey, hear, pdf: htmlToPdf, ffmpeg: () => findFfmpeg(), findProgram: () => (app.isPackaged ? findClaude() : undefined), getKey: (id) => keys[id].get(), serviceBase, serviceDir: (id) => inData(`${id}-sessions`) }) },
   });
 
   // Only an installer made for a GitHub release carries an update address.
@@ -85,7 +89,19 @@ app.whenReady().then(() => {
   handle('update-check', () => updater.check());
   handle('update-download', () => { updater.download(); });
   handle('update-install', () => updater.install());
-  handle('submit', (agentId, prompt) => engine.submit(agentId, prompt));
+  // Only files picked in the system's own window, or attached to an earlier task, can be attached.
+  const picked = new Set();
+  handle('pick-files', async () => {
+    const r = await dialog.showOpenDialog(win, { title: 'Attach files', properties: ['openFile', 'multiSelections'] });
+    if (r.canceled) return [];
+    const files = r.filePaths.slice(0, 10).map((f) => path.resolve(f)); files.forEach((f) => picked.add(f)); return files;
+  });
+  handle('submit', (agentId, prompt, attached = []) => {
+    const ok = (f) => typeof f === 'string' && (picked.has(f) || engine.tasks.some((t) => t.attached?.includes(f)));
+    if (!Array.isArray(attached) || !attached.every(ok)) throw new Error('Attach the file again with the Attach button.');
+    for (const f of attached) if (!fs.existsSync(f)) throw new Error(`${path.basename(f)} is no longer there.`);
+    return engine.submit(agentId, prompt, attached);
+  });
   handle('stop', (taskId) => engine.stop(taskId));
   handle('answer', (id, decision) => engine.answer(id, decision));
   handle('settings', (patch) => engine.setSettings(patch || {}));
@@ -115,10 +131,12 @@ app.whenReady().then(() => {
     return checked;
   });
   // A small preview for the task list. Only pictures inside the agent's own folder.
-  handle('thumb', (agentId, rel) => {
+  handle('thumb', async (agentId, rel) => {
     engine.agent(agentId);
     const root = engine.cwd(agentId), full = path.resolve(root, String(rel));
-    if (!isInside(root, full) || !/\.(png|jpe?g)$/i.test(full)) return null;
+    if (!isInside(root, full)) return null;
+    if (/\.mp4$/i.test(full)) { try { const v = await nativeImage.createThumbnailFromPath(full, { width: 460, height: 460 }); return v.isEmpty() ? null : `data:image/jpeg;base64,${v.toJPEG(82).toString('base64')}`; } catch { return null; } }
+    if (!/\.(png|jpe?g)$/i.test(full)) return null;
     const img = nativeImage.createFromPath(full);
     return img.isEmpty() ? null : `data:image/jpeg;base64,${img.resize({ width: 460, quality: 'good' }).toJPEG(82).toString('base64')}`;
   });

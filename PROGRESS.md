@@ -19,6 +19,8 @@ Last updated: 2026-12-27
 - v0.3.2: Z.ai as a second free service, now Leo's default. Services live in `src/main/providers.js`
 - v0.4: add, edit and remove agents in the app (`src/main/custom.js`), six ready-made ones, room for 12
 - v0.4.1: five more ready-made agents: client finder, listing writer, clip planner, PC deal checker, exam maker
+- v0.7: Video editor (`video.js` runs FFmpeg, `speech.js` gets words from Cloudflare Whisper), captions that follow the voice
+- v0.7: Word and PDF files for every agent (`documents.js`, `pdf.js`), Attach button. The app's own agent tools live in `agent-tools.js`
 - v0.6.1: fixed: a continued conversation kept its first instructions, so the Instructor missed agents added later and edited notes were ignored (`briefMark`)
 - v0.6.1: new agents are named after their job; names up to 30 letters
 - v0.6: Image maker on Cloudflare Workers AI (`images.js`), picture previews in the task list
@@ -28,13 +30,15 @@ Last updated: 2026-12-27
 
 ## Tested
 - v0.3 packaged app on Linux: a full task through the real Claude Code program, update check, damaged and good downloads
-- `npm test`: 28 tests. Six of them drive the real Claude Code program against a fake local API
+- `npm test`: 32 tests. Eight of them drive the real Claude Code program against a fake local API
 - The full app in Practice mode on Linux, checked with screenshots
 - The owner started v0.1 on Windows 10 with Node 26, and confirmed v0.3.2 works
 
 ## Not tested
 - A real OpenRouter key (tested against a fake server only)
-- A real Cloudflare account and a real picture (tested against a fake server only)
+- Real speech through Cloudflare Whisper (the words were made up in tests)
+- FFmpeg 9.1 on Windows (tested with 6.1 on Linux), video previews and Urdu captions on Windows
+- (Works on the owner's PC: Cloudflare pictures, and Instructor to Prompt engineer to Image maker)
 - The ready-made agents on real tasks, including how well the Instructor plans with a real model
 - Live mode with a real signed-in Claude account
 - On Windows: key encryption, notifications, opening files
@@ -43,7 +47,7 @@ Last updated: 2026-12-27
 ## Left to do
 1. Run Live on the owner's PC and fix what shows up
 2. Try the ready-made agents on real work and tune their instructions
-6. Next, in this order: video editor (FFmpeg on the PC), 3D modeller (coded shapes), auto-poster (platform approvals), video maker (paid)
+6. Next, in this order: 3D modeller (coded shapes), auto-poster (platform approvals), video maker (paid)
 
 ## Decisions
 - Updates use electron-updater with public GitHub Releases. A private repo would need a secret inside the app
@@ -64,6 +68,8 @@ Last updated: 2026-12-27
 - Work cut off by closing the app is never restarted by itself, because that would spend usage silently
 
 ## Known gaps
+- Video editor: no links, joining, music or face tracking; clips up to 1 hour
+- PDF and Word files hold no pictures
 - Room for 24 agents, and 4 at one place
 - Closing the app stops running agents
 - Web pages are read without asking; treat what agents bring back as unchecked
