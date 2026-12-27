@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:">
+<title>Agent Resort</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main id="stage">
+  <canvas id="island" aria-label="3D island where the agents move around"></canvas>
+  <div id="labels" aria-hidden="true"></div>
+  <header id="top">
+    <h1>Agent Resort</h1>
+    <div class="seg" role="group" aria-label="Mode">
+      <button id="mode-practice">Practice</button><button id="mode-live">Live</button>
+    </div>
+    <p id="mode-note"></p>
+    <span class="grow"></span>
+    <button id="update-pill" class="pill" hidden></button>
+    <button id="overview" class="pill">Whole island</button>
+    <button id="open-list" class="pill">Waiting list</button>
+    <button id="open-settings" class="pill">Settings</button>
+  </header>
+  <section id="approvals" aria-label="Needs your OK" aria-live="polite"></section>
+  <nav id="crew" aria-label="Agents"></nav>
+</main>
+<aside id="panel" aria-label="Agent details">
+  <div id="who"></div>
+  <div id="feed" tabindex="0" aria-label="Task history"></div>
+  <form id="ask">
+    <label for="prompt" id="ask-label">Give a task</label>
+    <textarea id="prompt" rows="3" maxlength="20000"></textarea>
+    <div class="row"><button type="submit" class="go">Send task</button><button type="button" id="arena" title="Copies your text and opens arena.ai. You paste and send it there.">Copy and open Arena</button></div>
+    <p id="ask-note" aria-live="polite"></p>
+  </form>
+</aside>
+<dialog id="list"><form method="dialog"><h2>Waiting list</h2><button class="close" aria-label="Close">Close</button></form><div id="list-body"></div></dialog>
+<dialog id="settings">
+  <form method="dialog"><h2>Settings</h2><button class="close" aria-label="Close">Close</button></form>
+  <label>Updates</label>
+  <div class="row"><span id="update-text"></span><button id="update-go"></button></div>
+  <label for="parallel">Agents working at the same time</label>
+  <select id="parallel"><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option></select>
+  <p class="hint">More at once finishes sooner but uses your limits faster. Extra tasks wait their turn.</p>
+  <label for="model">Claude model</label>
+  <input id="model" placeholder="Claude Code default" autocomplete="off" spellcheck="false">
+  <p class="hint">Leave empty to use whatever Claude Code uses. Only affects Live tasks.</p>
+  <label for="key">OpenRouter key, for free models</label>
+  <div class="row key"><input id="key" type="password" autocomplete="off" spellcheck="false" placeholder="sk-or-..."><button id="save-key" class="go">Save key</button><button id="remove-key">Remove</button></div>
+  <p id="key-note" class="hint" aria-live="polite"></p>
+  <p class="hint">Make a free key at openrouter.ai/settings/keys. It is stored encrypted on this computer. Free models may keep what you send, so leave out client and private data.</p>
+  <label>Work folder</label><p id="workspace" class="path"></p>
+</dialog>
+<div id="toast" role="alert"></div>
+<script src="bundle.js"></script>
+</body>
+</html>

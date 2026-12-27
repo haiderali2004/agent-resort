@@ -1,0 +1,28 @@
+'use strict';
+const { contextBridge, ipcRenderer } = require('electron');
+const call = async (name, ...args) => {
+  const r = await ipcRenderer.invoke(name, ...args);
+  if (!r.ok) throw new Error(r.error);
+  return r.value;
+};
+contextBridge.exposeInMainWorld('resort', {
+  state: () => call('state'),
+  submit: (agentId, prompt) => call('submit', agentId, prompt),
+  stop: (taskId) => call('stop', taskId),
+  answer: (id, decision) => call('answer', id, decision),
+  settings: (patch) => call('settings', patch),
+  rename: (agentId, name) => call('rename', agentId, name),
+  notes: (agentId, text) => call('notes', agentId, text),
+  updateCheck: () => call('update-check'),
+  updateDownload: () => call('update-download'),
+  updateInstall: () => call('update-install'),
+  brain: (agentId, brain) => call('brain', agentId, brain),
+  freeModels: () => call('free-models'),
+  saveKey: (key) => call('save-key', key),
+  removeKey: () => call('remove-key'),
+  arena: (text) => call('arena', text),
+  newConversation: (agentId) => call('new-conversation', agentId),
+  openFolder: (agentId) => call('open-folder', agentId),
+  openFile: (agentId, rel) => call('open-file', agentId, rel),
+  onState: (fn) => { ipcRenderer.on('state', (_e, s) => fn(s)); },
+});

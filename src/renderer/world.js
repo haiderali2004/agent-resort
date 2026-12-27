@@ -1,0 +1,306 @@
+// The island. Knows places, paths and characters; knows nothing about tasks.
+import * as THREE from 'three';
+import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+
+const RING = 11.5, DESK_R = 17.2, SIDE = 3.9, SLOTS = [-0.8, 0.8, -2.4, 2.4];
+const deg = (d) => (d * Math.PI) / 180;
+export const PLACES = {
+  library:  { angle: deg(192), title: 'Library' },
+  gazebo:   { angle: deg(231), title: 'Thinking spot' },
+  workshop: { angle: deg(270), title: 'Workshop' },
+  engine:   { angle: deg(309), title: 'Engine room' },
+  desk:     { angle: deg(348), title: 'Front desk' },
+};
+const LOUNGE = [238, 270, 302, 206, 334, 174];
+
+const mats = new Map();
+const mat = (color, o = {}) => {
+  const k = color + JSON.stringify(o);
+  if (!mats.has(k)) mats.set(k, new THREE.MeshStandardMaterial({ color, roughness: 0.85, flatShading: true, ...o }));
+  return mats.get(k);
+};
+const mesh = (geo, color, x = 0, y = 0, z = 0, o) => {
+  const m = new THREE.Mesh(geo, mat(color, o)); m.position.set(x, y, z); m.castShadow = m.receiveShadow = true; return m;
+};
+const box = (w, h, d, c, x, y, z) => mesh(new THREE.BoxGeometry(w, h, d), c, x, y, z);
+const cyl = (r1, r2, h, c, x, y, z, s = 10) => mesh(new THREE.CylinderGeometry(r1, r2, h, s), c, x, y, z);
+const group = (...kids) => { const g = new THREE.Group(); g.add(...kids); return g; };
+let seed = 7; const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+const polar = (a, r, y = 0) => new THREE.Vector3(Math.cos(a) * r, y, Math.sin(a) * r);
+/** A point `r` out along a place's direction and `t` sideways. */
+const spot = (a, r, t = 0) => new THREE.Vector3(Math.cos(a) * r - Math.sin(a) * t, 0, Math.sin(a) * r + Math.cos(a) * t);
+const faceCentre = (a) => Math.atan2(-Math.cos(a), -Math.sin(a));
+
+function palm(h = 4) {
+  const g = new THREE.Group(); const lean = 0.12 + rnd() * 0.12;
+  for (let i = 0; i < 5; i++) g.add(cyl(0.17 - i * 0.012, 0.21 - i * 0.012, h / 5 + 0.05, i % 2 ? '#a9784f' : '#b98659', lean * i * i * 0.18, (h / 5) * (i + 0.5), 0, 7));
+  const top = new THREE.Group(); top.position.set(lean * 3.1, h, 0);
+  for (let i = 0; i < 8; i++) {
+    const leaf = mesh(new THREE.ConeGeometry(0.36, 2.3, 4), i % 2 ? '#3f9d5d' : '#55b56c'); leaf.scale.z = 0.22;
+    leaf.rotation.z = -2.05; leaf.position.set(0.95, -0.14, 0);
+    const arm = group(leaf); arm.rotation.y = (i / 8) * Math.PI * 2; top.add(arm);
+  }
+  for (let i = 0; i < 3; i++) top.add(mesh(new THREE.IcosahedronGeometry(0.15), '#6b4429', Math.cos(i * 2) * 0.22, -0.18, Math.sin(i * 2) * 0.22));
+  g.add(top); g.rotation.y = rnd() * 6; g.userData.top = top; return g;
+}
+
+const thatch = (r, h, y, sides = 4) => { const m = mesh(new THREE.ConeGeometry(r, h, sides), '#d9a856', 0, y, 0); m.rotation.y = Math.PI / 4; return m; };
+
+// Each building faces +z, toward the pool. Its bench stands in front of it.
+const BUILD = {
+  library() {
+    const g = group(box(7, 3.2, 3.6, '#f7efe0', 0, 1.6, 0), box(7.5, 0.35, 4.1, '#2f7f86', 0, 3.35, 0), box(6, 0.3, 3, '#3b959c', 0, 3.65, 0));
+    const colours = ['#ff7a59', '#f5b82e', '#3aa6a0', '#5b6fc0', '#e4577b'];
+    for (const y of [0.75, 1.55, 2.35]) {
+      g.add(box(5.6, 0.1, 0.55, '#a9784f', 0, y - 0.32, 1.95));
+      for (let i = 0; i < 17; i++) if (rnd() > 0.12) g.add(box(0.2 + rnd() * 0.06, 0.38 + rnd() * 0.16, 0.36, colours[Math.floor(rnd() * 5)], -2.6 + i * 0.32, y - 0.02, 1.95));
+    }
+    return g;
+  },
+  gazebo() {
+    const g = group(cyl(2.6, 2.7, 0.25, '#e9d2a4', 0, 0.12, 0, 6), thatch(3.3, 1.7, 3.7, 6));
+    for (let i = 0; i < 6; i++) g.add(cyl(0.1, 0.1, 2.8, '#a9784f', Math.cos(i * Math.PI / 3) * 2.2, 1.5, Math.sin(i * Math.PI / 3) * 2.2, 6));
+    const lamp = mesh(new THREE.IcosahedronGeometry(0.45, 1), '#ffd34d', 0, 2.1, 0, { emissive: '#ffb400', emissiveIntensity: 0.7 });
+    lamp.userData.lamp = true; g.add(lamp); return g;
+  },
+  workshop() {
+    const g = group(box(6.4, 2.9, 3.4, '#ffb08a', 0, 1.45, 0), box(3.6, 2.2, 0.2, '#7a3f2c', 0, 1.1, 1.68));
+    for (const s of [-1, 1]) { const r = box(3.9, 0.3, 4, '#e0603f', s * 1.62, 3.45, 0); r.rotation.z = -s * 0.42; g.add(r); }
+    for (let i = 0; i < 4; i++) g.add(box(0.18, 0.18, 2.4, i % 2 ? '#c99660' : '#b98659', 2.6, 0.12 + i * 0.19, 2.4));
+    g.add(box(0.9, 0.9, 0.9, '#c99660', -2.6, 0.45, 2.3), box(0.6, 0.6, 0.6, '#d9a856', -2.6, 1.2, 2.3)); return g;
+  },
+  engine() {
+    const g = group(box(6, 3, 3.4, '#6d86a8', 0, 1.5, 0), box(6.4, 0.3, 3.8, '#4b6384', 0, 3.1, 0), cyl(0.45, 0.5, 1.7, '#e9eef5', 1.8, 3.9, -0.4), cyl(0.35, 0.4, 1.2, '#e9eef5', 0.7, 3.7, -0.4));
+    for (let i = 0; i < 3; i++) { const l = mesh(new THREE.BoxGeometry(1.2, 0.8, 0.12), '#16324a', -1.8 + i * 1.8, 1.8, 1.74, { emissive: ['#39d0a0', '#ffb400', '#4cb5ff'][i], emissiveIntensity: 0.65 }); l.userData.blink = i; g.add(l); }
+    const gear = group(cyl(0.7, 0.7, 0.2, '#f5b82e', 0, 0, 0, 12)); for (let i = 0; i < 8; i++) { const t = box(0.24, 0.2, 0.3, '#f5b82e', Math.cos(i * Math.PI / 4) * 0.8, 0, Math.sin(i * Math.PI / 4) * 0.8); t.rotation.y = -i * Math.PI / 4; gear.add(t); }
+    gear.rotation.x = Math.PI / 2; gear.position.set(-2, 3.9, 0.9); gear.userData.gear = true; g.add(gear); return g;
+  },
+  desk() {
+    const g = group(thatch(4.2, 1.9, 4.1), box(5, 0.2, 3.4, '#e9d2a4', 0, 0.1, 0), box(4.6, 2.4, 0.2, '#fff6e6', 0, 1.4, -1.5));
+    for (const x of [-2.2, 2.2]) for (const z of [-1.5, 1.5]) g.add(cyl(0.12, 0.12, 3.2, '#a9784f', x, 1.6, z, 7));
+    for (let i = 0; i < 8; i++) g.add(mesh(new THREE.TorusGeometry(0.1, 0.03, 5, 8), '#f5b82e', -1.5 + (i % 4), i < 4 ? 2.1 : 1.5, -1.36)); return g;
+  },
+};
+const BENCH = {
+  library: () => group(box(1.7, 0.12, 0.8, '#a9784f', 0, 0.86, 0), box(0.12, 0.85, 0.7, '#8c6040', -0.7, 0.42, 0), box(0.12, 0.85, 0.7, '#8c6040', 0.7, 0.42, 0), box(0.5, 0.06, 0.4, '#fff', 0, 0.95, 0), box(0.35, 0.2, 0.3, '#e4577b', 0.55, 1.02, 0)),
+  gazebo: () => group(cyl(0.4, 0.5, 0.45, '#c9c2b4', 0, 0.22, 0, 7)),
+  workshop: () => group(box(1.8, 0.16, 0.85, '#c99660', 0, 0.84, 0), box(0.16, 0.8, 0.7, '#a9784f', -0.7, 0.4, 0), box(0.16, 0.8, 0.7, '#a9784f', 0.7, 0.4, 0), box(0.7, 0.14, 0.4, '#ffd9a0', 0, 0.98, 0)),
+  engine: () => { const s = box(1.5, 0.12, 0.7, '#e9eef5', 0, 1, 0); s.rotation.x = 0.3; return group(box(1.5, 0.95, 0.5, '#4b6384', 0, 0.47, 0), s, mesh(new THREE.SphereGeometry(0.1, 8, 6), '#e0603f', -0.4, 1.12, 0.05), mesh(new THREE.SphereGeometry(0.1, 8, 6), '#39d0a0', 0, 1.12, 0.05), mesh(new THREE.SphereGeometry(0.1, 8, 6), '#f5b82e', 0.4, 1.12, 0.05)); },
+  desk: () => group(box(2, 0.95, 0.6, '#2f7f86', 0, 0.47, 0), box(2.2, 0.12, 0.8, '#fff6e6', 0, 1, 0), mesh(new THREE.SphereGeometry(0.14, 10, 6, 0, 7, 0, 1.6), '#f5b82e', 0.6, 1.06, 0)),
+};
+
+function character(a) {
+  const root = new THREE.Group(), body = new THREE.Group(); root.add(body);
+  const shirt = a.color, skin = a.skin, soft = { flatShading: false };
+  const torso = mesh(new THREE.CapsuleGeometry(0.33, 0.42, 5, 14), shirt, 0, 0.95, 0, soft); torso.scale.z = 0.8;
+  const head = new THREE.Group(); head.position.y = 1.68;
+  head.add(mesh(new THREE.SphereGeometry(0.38, 20, 16), skin, 0, 0, 0, soft));
+  const hair = mesh(new THREE.SphereGeometry(0.405, 20, 12, 0, 7, 0, 1.55), a.hair, 0, 0.03, -0.035, soft); hair.rotation.x = -0.28; head.add(hair);
+  const eyes = new THREE.Group(); for (const x of [-0.13, 0.13]) eyes.add(mesh(new THREE.SphereGeometry(0.05, 8, 8), '#1d1a1a', x, 0.02, 0.35, soft)); head.add(eyes);
+  const smile = mesh(new THREE.TorusGeometry(0.09, 0.018, 6, 10, Math.PI), '#7c2f2a', 0, -0.1, 0.345, soft); smile.rotation.z = Math.PI; head.add(smile);
+  if (a.hat === 'hardhat') head.add(mesh(new THREE.SphereGeometry(0.44, 18, 10, 0, 7, 0, 1.45), '#ffd34d', 0, 0.09, 0, soft), cyl(0.52, 0.52, 0.05, '#ffd34d', 0, 0.14, 0.05, 18));
+  if (a.hat === 'beret') { const b = mesh(new THREE.SphereGeometry(0.44, 18, 10), '#d63f5e', 0.08, 0.32, -0.03, soft); b.scale.y = 0.36; b.rotation.z = -0.25; head.add(b, cyl(0.025, 0.025, 0.14, '#d63f5e', 0.12, 0.5, -0.03, 6)); }
+  if (a.hat === 'cap') { const brim = box(0.46, 0.04, 0.34, '#4b3aa8', 0, 0.17, 0.46); head.add(mesh(new THREE.SphereGeometry(0.43, 18, 10, 0, 7, 0, 1.45), '#5f4cc4', 0, 0.09, 0, soft), brim); }
+  if (a.hat === 'explorer') head.add(cyl(0.64, 0.64, 0.05, '#e9d2a4', 0, 0.18, 0, 20), mesh(new THREE.SphereGeometry(0.4, 18, 10, 0, 7, 0, 1.5), '#e9d2a4', 0, 0.18, 0, soft), cyl(0.405, 0.405, 0.08, '#2f7f86', 0, 0.24, 0, 20));
+  const limb = (x, y, len, r, c, end) => { const p = new THREE.Group(); p.position.set(x, y, 0); p.add(mesh(new THREE.CapsuleGeometry(r, len, 4, 8), c, 0, -len / 2, 0, soft), end); return p; };
+  const hand = () => mesh(new THREE.SphereGeometry(0.105, 10, 8), skin, 0, -0.5, 0, soft);
+  const shoe = () => { const s = mesh(new THREE.SphereGeometry(0.14, 10, 8), '#fff', 0, -0.42, 0.06, soft); s.scale.set(1, 0.7, 1.4); return s; };
+  const armL = limb(-0.4, 1.24, 0.36, 0.09, shirt, hand()), armR = limb(0.4, 1.24, 0.36, 0.09, shirt, hand());
+  const legL = limb(-0.16, 0.5, 0.3, 0.12, '#2d4356', shoe()), legR = limb(0.16, 0.5, 0.3, 0.12, '#2d4356', shoe());
+  const hammer = group(cyl(0.035, 0.035, 0.5, '#a9784f', 0, 0, 0, 6), box(0.32, 0.15, 0.15, '#8a97a5', 0, 0.26, 0)); hammer.position.set(0, -0.52, 0.18); hammer.rotation.x = Math.PI / 2; armR.add(hammer);
+  const book = group(box(0.3, 0.03, 0.4, '#fff', -0.15, 0, 0), box(0.3, 0.03, 0.4, '#fff', 0.15, 0, 0), box(0.64, 0.02, 0.44, '#5b6fc0', 0, -0.03, 0)); book.position.set(0, 1.12, 0.52); book.rotation.x = 0.55;
+  body.add(torso, head, armL, armR, legL, legR, book);
+  const hit = new THREE.Mesh(new THREE.CapsuleGeometry(0.75, 1.3, 4, 8), new THREE.MeshBasicMaterial({ visible: false })); hit.position.y = 1.1; hit.userData.agentId = a.id; root.add(hit);
+  const ring = new THREE.Mesh(new THREE.RingGeometry(0.62, 0.78, 32), new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.9 })); ring.rotation.x = -Math.PI / 2; ring.position.y = 0.07; ring.visible = false; root.add(ring);
+  return { root, body, head, eyes, armL, armR, legL, legR, hammer, book, hit, ring };
+}
+
+export class World {
+  constructor(canvas, agents) {
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+    this.renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.toneMapping = THREE.NeutralToneMapping; this.renderer.toneMappingExposure = 0.92;
+    const s = (this.scene = new THREE.Scene());
+    s.background = new THREE.Color('#a9e0e6'); s.fog = new THREE.Fog('#a9e0e6', 62, 125);
+    this.camera = new THREE.PerspectiveCamera(36, 1, 0.5, 220);
+    this.home = { pos: new THREE.Vector3(0, 27, 41), target: new THREE.Vector3(0, 0, -2.6) };
+    this.camera.position.copy(this.home.pos);
+    const c = (this.controls = new OrbitControls(this.camera, canvas));
+    c.target.copy(this.home.target); c.enableDamping = true; c.maxPolarAngle = 1.36; c.minDistance = 9; c.maxDistance = 62; c.maxTargetRadius = 18; c.update();
+    c.addEventListener('start', () => { this.follow = null; });
+
+    s.add(new THREE.HemisphereLight('#eafcff', '#e8c98f', 1.45));
+    const sun = new THREE.DirectionalLight('#fff0d0', 2.7); sun.position.set(-20, 34, 20); sun.castShadow = true;
+    Object.assign(sun.shadow.camera, { left: -30, right: 30, top: 30, bottom: -30, far: 90 }); sun.shadow.mapSize.set(2048, 2048); sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.05; s.add(sun);
+
+    this.anim = []; this._island(); this.time = 0;
+    this.people = new Map();
+    agents.forEach((a, i) => {
+      const m = character(a), angle = deg(LOUNGE[i % LOUNGE.length]);
+      m.root.scale.setScalar(1.22);
+      const p = { id: a.id, i, m, lounge: angle, place: 'pool', target: 'pool', path: [], visited: [], dwell: 0, phase: i * 1.7, blink: 2 + i };
+      this._lounger(angle, a.color); m.root.position.copy(polar(angle, 8.6)); m.root.rotation.y = faceCentre(angle);
+      s.add(m.root); this.people.set(a.id, p);
+    });
+    this.ray = new THREE.Raycaster();
+    this.resize();
+  }
+
+  _island() {
+    const s = this.scene;
+    const sea = new THREE.Mesh(new THREE.CircleGeometry(170, 48), new THREE.MeshStandardMaterial({ color: '#35b3c1', roughness: 0.35 })); sea.rotation.x = -Math.PI / 2; sea.position.y = -0.95; s.add(sea);
+    const blob = (r, y, h, c, wob) => {
+      const g = new THREE.CylinderGeometry(r, r + 1.6, h, 56, 1), p = g.attributes.position;
+      for (let i = 0; i < p.count; i++) { const x = p.getX(i), z = p.getZ(i), a = Math.atan2(z, x), k = 1 + wob * (Math.sin(a * 3 + 1) + 0.6 * Math.sin(a * 5)); p.setX(i, x * k); p.setZ(i, z * k); }
+      g.computeVertexNormals(); const m = mesh(g, c, 0, y - h / 2, 0); m.castShadow = false; s.add(m); return m;
+    };
+    blob(30, -0.82, 0.1, '#7fd6d6', 0.035); blob(27.6, -0.25, 1, '#f6e2b3', 0.03); blob(24.4, 0, 0.6, '#7cc465', 0.022);
+    const flat = (geo, c, y) => { const m = mesh(geo, c, 0, y, 0); m.rotation.x = -Math.PI / 2; m.castShadow = false; s.add(m); return m; };
+    flat(new THREE.CircleGeometry(10, 56), '#f8ecd2', 0.02); flat(new THREE.RingGeometry(RING - 0.95, RING + 0.95, 64), '#f0d59c', 0.03);
+    flat(new THREE.CircleGeometry(6.1, 48), '#fffaf0', 0.05);
+    const pool = new THREE.Mesh(new THREE.CircleGeometry(5.5, 48), new THREE.MeshStandardMaterial({ color: '#2fc4d6', roughness: 0.15, metalness: 0.1 })); pool.rotation.x = -Math.PI / 2; pool.position.y = 0.08; pool.receiveShadow = true; s.add(pool);
+    const ripples = [0, 1, 2].map((i) => { const r = new THREE.Mesh(new THREE.RingGeometry(0.95, 1, 40), new THREE.MeshBasicMaterial({ color: '#fff', transparent: true })); r.rotation.x = -Math.PI / 2; r.position.set(1, 0.1, -0.6); s.add(r); return r; });
+    const duck = group(mesh(new THREE.TorusGeometry(0.62, 0.26, 10, 18), '#ffd34d', 0, 0, 0, { flatShading: false }), mesh(new THREE.SphereGeometry(0.3, 12, 10), '#ffd34d', 0.66, 0, 0.55, { flatShading: false }), mesh(new THREE.ConeGeometry(0.1, 0.24, 6), '#ff7a59', 0.98, 0, 0.55)); duck.rotation.x = -Math.PI / 2; const duckG = group(duck); duckG.position.y = 0.25; s.add(duckG);
+    this.anim.push((t) => { ripples.forEach((r, i) => { const k = (t * 0.22 + i / 3) % 1; r.scale.setScalar(0.4 + k * 3.6); r.material.opacity = (1 - k) * 0.55; }); duckG.position.set(Math.cos(t * 0.13) * 3, 0.25 + Math.sin(t * 1.6) * 0.04, Math.sin(t * 0.13) * 3); duckG.rotation.y = -t * 0.13; });
+
+    this.signs = [];
+    for (const [id, p] of Object.entries(PLACES)) {
+      const b = BUILD[id](); b.position.copy(spot(p.angle, 21)); b.rotation.y = faceCentre(p.angle); s.add(b);
+      const path = box(8, 0.05, SIDE * 2 + 1.1, '#f0d59c', 0, 0.01, 0); path.position.copy(spot(p.angle, 15.9, 0)).setY(0.015); path.rotation.y = -p.angle; path.castShadow = false; s.add(path);
+      for (const t of SLOTS) { const k = BENCH[id](); k.position.copy(spot(p.angle, id === 'gazebo' ? DESK_R + 0.95 : DESK_R - 1, t)); k.rotation.y = faceCentre(p.angle); s.add(k); }
+      b.traverse((o) => {
+        if (o.userData.gear) this.anim.push((t) => { o.rotation.y = this._busy('engine') ? t * 2 : t * 0.15; });
+        if (o.userData.lamp) this.anim.push((t) => { o.position.y = 2.1 + Math.sin(t * 1.5) * 0.12; o.material.emissiveIntensity = this._busy('gazebo') ? 1.1 + Math.sin(t * 5) * 0.4 : 0.45; });
+        if (o.userData.blink !== undefined) this.anim.push((t) => { o.material.emissiveIntensity = this._busy('engine') ? 0.6 + 0.5 * Math.sin(t * 6 + o.userData.blink * 2) : 0.35; });
+      });
+      this.signs.push({ id, title: p.title, at: spot(p.angle, 21).setY({ desk: 5.7, gazebo: 5.3, engine: 5.9 }[id] || 5.2) });
+    }
+    // Greenery stays clear of buildings and paths.
+    const used = Object.values(PLACES).map((p) => p.angle);
+    const clear = (a, gap) => used.every((u) => Math.abs(Math.atan2(Math.sin(a - u), Math.cos(a - u))) > gap);
+    const palms = [];
+    for (let i = 0; i < 34; i++) { const a = deg(i * 10.6 + rnd() * 4), r = i % 3 ? 22.8 + rnd() * 2.6 : 15.5 + rnd() * 3; if (!clear(a, r > 22 ? 0.23 : 0.36)) continue; if (Math.sin(a) > 0.55 && (r < 22 || Math.abs(Math.cos(a)) < 0.75)) continue; const p = palm(3.4 + rnd() * 1.9); p.position.copy(polar(a, r)); s.add(p); palms.push(p); }
+    this.anim.push((t) => palms.forEach((p, i) => { p.userData.top.rotation.z = Math.sin(t * 0.9 + i) * 0.05; }));
+    for (let i = 0; i < 46; i++) { const a = rnd() * 6.283, r = 14 + rnd() * 9; if (!clear(a, 0.3)) continue; const b = mesh(new THREE.IcosahedronGeometry(0.35 + rnd() * 0.4), ['#5fb866', '#4aa65a', '#74c776'][i % 3]); b.position.copy(polar(a, r, 0.2)); s.add(b); if (i % 2) { const f = mesh(new THREE.IcosahedronGeometry(0.13), ['#ff7a9a', '#fff', '#ffd34d'][i % 3]); f.position.copy(polar(a + 0.02, r - 0.35, 0.65)); s.add(f); } }
+    // Dock and boat at the front of the island.
+    const da = deg(74), dock = new THREE.Group();
+    for (let i = 0; i < 9; i++) dock.add(box(2, 0.12, 0.62, i % 2 ? '#c99660' : '#b98659', 0, 0, i * 0.7)); for (const x of [-0.95, 0.95]) for (const z of [0.4, 2.9, 5.4]) dock.add(cyl(0.11, 0.11, 1.8, '#8c6040', x, -0.4, z, 7));
+    dock.position.copy(polar(da, 25.4, -0.12)); dock.rotation.y = Math.PI / 2 - da; s.add(dock);
+    const hull = mesh(new THREE.CapsuleGeometry(0.75, 2, 4, 10), '#ff7a59'); hull.rotation.x = Math.PI / 2; hull.scale.set(1, 1, 0.55);
+    const sail = mesh(new THREE.ConeGeometry(1.2, 3, 3), '#fff', 0, 2.4, 0); sail.scale.z = 0.08; sail.rotation.y = Math.PI / 2;
+    const boat = group(hull, cyl(0.06, 0.06, 3.6, '#8c6040', 0, 1.9, 0, 6), sail); boat.position.copy(polar(deg(65), 31.5, -0.75)); s.add(boat);
+    this.anim.push((t) => { boat.position.y = -0.7 + Math.sin(t * 1.1) * 0.1; boat.rotation.set(Math.sin(t * 0.8) * 0.04, 0.7, Math.sin(t * 1.1) * 0.06); });
+    const clouds = [0, 1, 2, 3].map((i) => { const c = new THREE.Group(); for (let k = 0; k < 4; k++) { const m = mesh(new THREE.IcosahedronGeometry(1.4 + rnd() * 1.3, 1), '#ffffff', k * 1.9 - 3, rnd(), rnd() * 1.5); m.castShadow = false; c.add(m); } c.position.set(-40 + i * 26, 12 + i * 1.4, -48 - i * 4); s.add(c); return c; });
+    this.anim.push((t) => clouds.forEach((c, i) => { c.position.x = ((i * 28 + t * 0.5) % 120) - 60; }));
+  }
+
+  _lounger(a, colour) {
+    const back = box(0.95, 0.12, 0.95, colour, 0, 0.66, -0.98); back.rotation.x = 0.85;
+    const g = group(box(0.95, 0.14, 1.7, '#fff', 0, 0.36, 0.2), back, box(0.1, 0.35, 0.1, '#a9784f', -0.38, 0.17, 0.9), box(0.1, 0.35, 0.1, '#a9784f', 0.38, 0.17, 0.9), box(0.1, 0.35, 0.1, '#a9784f', -0.38, 0.17, -0.5), box(0.1, 0.35, 0.1, '#a9784f', 0.38, 0.17, -0.5));
+    g.position.copy(polar(a, 8.6)); g.rotation.y = faceCentre(a); this.scene.add(g);
+    const u = group(cyl(0.05, 0.05, 2.6, '#fff', 0, 1.3, 0, 6)); for (let i = 0; i < 8; i++) { const m = mesh(new THREE.ConeGeometry(1.35, 0.6, 3, 1, false, i * Math.PI / 4, Math.PI / 4), i % 2 ? '#fff' : colour, 0, 2.7, 0, { side: THREE.DoubleSide }); u.add(m); }
+    u.position.copy(spot(a, 9.2, 1.5)); this.scene.add(u);
+  }
+
+  _busy(place) { for (const p of this.people.values()) if (p.place === place && !p.path.length) return true; return false; }
+
+  // Paths: slot -> side of the bench -> ring road -> side of the next bench -> slot.
+  _inPath(p, place) {
+    if (place === 'pool') return [{ v: polar(p.lounge, RING), k: 'in' }, { v: spot(p.lounge, RING - 1, -1), k: 'in' }, { v: spot(p.lounge, 8.6, -1), k: 'in' }, { v: polar(p.lounge, 8.6), k: 'in' }];
+    const a = PLACES[place].angle, t = SLOTS[p.i % SLOTS.length], side = -SIDE;
+    return [{ v: spot(a, RING, side), k: 'in' }, { v: spot(a, DESK_R, side), k: 'in' }, { v: spot(a, DESK_R, t), k: 'in' }];
+  }
+  _ringTo(from, to) {
+    const a = Math.atan2(from.z, from.x); let d = Math.atan2(to.z, to.x) - a; d = Math.atan2(Math.sin(d), Math.cos(d));
+    const n = Math.max(1, Math.ceil(Math.abs(d) / 0.16)), out = [];
+    for (let i = 0; i < n; i++) out.push({ v: polar(a + (d * i) / n, RING), k: 'ring' });
+    return out;
+  }
+
+  /** Send someone to a place. Safe to call every update, also mid-walk. */
+  go(id, place) { const p = this.people.get(id); if (p && (place === 'pool' || PLACES[place])) p.target = place; }
+
+  _replan(p) {
+    if (p.target === p.heading) return;
+    if (!p.path.length && p.place === p.target) { p.heading = p.target; return; }
+    let out;
+    if (!p.path.length) out = this._inPath(p, p.place).reverse().slice(1).map((w) => ({ ...w, k: 'out' }));
+    else if (p.path[0].k === 'out') out = p.path.filter((w) => w.k === 'out');
+    else if (p.path[0].k === 'in') out = p.visited.slice().reverse().map((w) => ({ ...w, k: 'out' }));
+    else out = [];
+    const start = out.length ? out[out.length - 1].v : p.m.root.position, into = this._inPath(p, p.target);
+    p.path = [...out, ...this._ringTo(start, into[0].v), ...into]; p.visited = []; p.heading = p.target;
+  }
+
+  step(dt) {
+    this.time += dt; const t = this.time;
+    for (const f of this.anim) f(t);
+    for (const p of this.people.values()) this._person(p, dt, t);
+    if (this.follow) {
+      const p = this.people.get(this.follow), k = 1 - Math.exp(-dt * 3.2);
+      this.tmp ??= new THREE.Vector3(); const goal = this.tmp.copy(p.m.root.position).setY(1.2);
+      this.controls.target.lerp(goal, k);
+      this.camera.position.lerp(goal.clone().add(this._viewFrom(p)), k);
+    } else if (this.returning) {
+      const k = 1 - Math.exp(-dt * 3.2); this.controls.target.lerp(this.home.target, k); this.camera.position.lerp(this.home.pos, k);
+      if (this.camera.position.distanceTo(this.home.pos) < 0.2) this.returning = false;
+    }
+    this.controls.update();
+  }
+
+  /** Stand between the pool and the character so buildings never hide their face. */
+  _viewFrom(p) {
+    const a = p.path.length ? null : p.place === 'pool' ? p.lounge : PLACES[p.place].angle;
+    const v = a === null ? new THREE.Vector3(0, 0, 1) : new THREE.Vector3(-Math.cos(a), 0, -Math.sin(a) + 0.5).normalize();
+    return v.multiplyScalar(11).setY(4.6);
+  }
+
+  _person(p, dt, t) {
+    const { m } = p, pos = m.root.position;
+    p.dwell -= dt;
+    if (p.path.length || p.dwell <= 0) this._replan(p);
+    let walking = p.path.length > 0, face = null;
+    if (walking) {
+      let left = p.path.length, move = dt * (left > 14 ? 7.5 : 5.6);
+      while (move > 0 && p.path.length) {
+        const w = p.path[0], dx = w.v.x - pos.x, dz = w.v.z - pos.z, d = Math.hypot(dx, dz);
+        if (d <= move) { pos.x = w.v.x; pos.z = w.v.z; move -= d; p.path.shift(); if (w.k === 'in') p.visited.push(w); }
+        else { pos.x += (dx / d) * move; pos.z += (dz / d) * move; face = Math.atan2(dx, dz); move = 0; }
+      }
+      if (!p.path.length) { p.place = p.heading; p.visited = []; p.dwell = p.place === 'pool' ? 0 : 1.6; walking = false; }
+    }
+    const place = walking ? null : p.place;
+    if (!walking) face = faceCentre(place === 'pool' ? p.lounge : PLACES[place].angle);
+    if (face !== null) { let d = face - m.root.rotation.y; d = Math.atan2(Math.sin(d), Math.cos(d)); m.root.rotation.y += d * Math.min(1, dt * 10); }
+
+    // Pose targets, eased so every change of activity blends.
+    const q = { y: 0, z: 0, bx: 0, aL: 0, aR: 0, aLz: -0.12, aRz: 0.12, lL: 0, lR: 0, hx: 0, hy: 0 }, s = t * 1 + p.phase;
+    if (walking) { const w = Math.sin(s * 11); q.aL = w * 0.8; q.aR = -w * 0.8; q.lL = -w * 0.85; q.lR = w * 0.85; q.y = Math.abs(Math.cos(s * 11)) * 0.09; q.bx = 0.08; }
+    else if (place === 'pool') { q.bx = -0.95; q.y = 0.42; q.z = -0.05; q.aL = -2.7; q.aR = -2.7; q.aLz = 0.5; q.aRz = -0.5; q.lL = -0.62; q.lR = -0.62 + Math.sin(s * 1.4) * 0.1; q.hx = 0.35 + Math.sin(s * 0.9) * 0.05; }
+    else if (place === 'workshop') { const h = Math.sin(s * 7); q.aR = -1.35 - h * 0.65; q.aL = -0.95; q.bx = 0.12 + h * 0.04; q.hx = 0.22; }
+    else if (place === 'library') { q.aL = -1.05; q.aR = -1.05; q.aLz = 0.28; q.aRz = -0.28; q.hx = 0.3; q.hy = Math.sin(s * 1.6) * 0.22; }
+    else if (place === 'engine') { q.aL = -1.15 + Math.sin(s * 9) * 0.18; q.aR = -1.15 - Math.sin(s * 9) * 0.18; q.hx = 0.18; q.hy = Math.sin(s * 1.2) * 0.3; }
+    else if (place === 'gazebo') { q.aR = -2.15; q.aRz = -0.42; q.aL = -0.7; q.aLz = 0.5; q.hx = -0.12; q.hy = Math.sin(s * 0.8) * 0.3; q.y = Math.sin(s * 2) * 0.015; }
+    else if (place === 'desk') { q.aR = -2.9; q.aRz = 0.35 + Math.sin(s * 9) * 0.38; q.aL = -0.3; q.y = Math.abs(Math.sin(s * 4.5)) * 0.14; q.hy = Math.sin(s * 2) * 0.12; }
+    const k = Math.min(1, dt * 14), e = (o, key, v) => { o[key] += (v - o[key]) * k; };
+    e(m.body.position, 'y', q.y); e(m.body.position, 'z', q.z); e(m.body.rotation, 'x', q.bx);
+    e(m.armL.rotation, 'x', q.aL); e(m.armR.rotation, 'x', q.aR); e(m.armL.rotation, 'z', q.aLz); e(m.armR.rotation, 'z', q.aRz);
+    e(m.legL.rotation, 'x', q.lL); e(m.legR.rotation, 'x', q.lR); e(m.head.rotation, 'x', q.hx); e(m.head.rotation, 'y', q.hy);
+    m.hammer.visible = place === 'workshop'; m.book.visible = place === 'library';
+    p.blink -= dt; if (p.blink < 0) p.blink = 2.5 + (p.i + 1) * 0.9; m.eyes.scale.y = p.blink < 0.12 ? 0.1 : 1;
+  }
+
+  select(id, follow) { for (const p of this.people.values()) p.m.ring.visible = p.id === id; if (follow && id) { this.follow = id; this.returning = false; } }
+  overview() { this.follow = null; this.returning = true; }
+  pick(x, y) {
+    const r = this.renderer.domElement.getBoundingClientRect();
+    this.ray.setFromCamera(new THREE.Vector2(((x - r.left) / r.width) * 2 - 1, -((y - r.top) / r.height) * 2 + 1), this.camera);
+    return this.ray.intersectObjects([...this.people.values()].map((p) => p.m.hit), false)[0]?.object.userData.agentId;
+  }
+  /** Where a point over someone's head (or a sign) lands on screen. */
+  project(v) { const r = this.renderer.domElement, q = v.clone().project(this.camera); return { x: ((q.x + 1) / 2) * r.clientWidth, y: ((1 - q.y) / 2) * r.clientHeight, on: q.z < 1 && Math.abs(q.x) < 1.05 && Math.abs(q.y) < 1.05 }; }
+  headOf(id) { const p = this.people.get(id); return p.m.root.position.clone().setY(p.place === 'pool' && !p.path.length ? 2.4 : 3.2); }
+  resize() { const c = this.renderer.domElement, w = c.parentElement.clientWidth, h = c.parentElement.clientHeight; if (!w || !h) return; this.renderer.setSize(w, h, false); this.camera.aspect = w / h; this.camera.fov = w / h < 1.25 ? 44 : 36; this.camera.updateProjectionMatrix(); }
+  render() { this.renderer.render(this.scene, this.camera); }
+}

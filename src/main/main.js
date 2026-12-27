@@ -1,0 +1,122 @@
+'use strict';
+const { app, BrowserWindow, ipcMain, shell, Notification, session, clipboard } = require('electron');
+const path = require('path');
+const fs = require('fs');
+const { Engine } = require('./engine');
+const { KeyStore, checkKey, listFreeModels } = require('./openrouter');
+const { createClaudeRunner, isInside, OPENROUTER } = require('./claude-runner');
+const { findClaude } = require('./find-claude');
+const { Updater } = require('./updater');
+const { createPracticeRunner } = require('./practice-runner');
+
+const TEST = !app.isPackaged && process.env.AGENT_RESORT_TEST === '1';
+if (process.env.AGENT_RESORT_HOME) app.setPath('userData', process.env.AGENT_RESORT_HOME);
+app.setAppUserModelId('app.agentresort.desktop'); // Windows needs this for notifications
+if (!app.requestSingleInstanceLock()) app.quit();
+
+let win, engine;
+// Opening these runs nothing by itself. Anything else is only shown in its folder.
+const SAFE_TO_OPEN = new Set(['.html', '.htm', '.md', '.txt', '.csv', '.json', '.svg', '.png', '.jpg', '.jpeg', '.webp', '.gif', '.pdf', '.css']);
+
+function createWindow() {
+  win = new BrowserWindow({
+    width: 1360, height: 840, minWidth: 940, minHeight: 620,
+    title: 'Agent Resort', icon: app.isPackaged ? undefined : path.join(__dirname, '../../build/icon.png'), backgroundColor: '#8fd6de', autoHideMenuBar: true,
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true },
+  });
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  win.webContents.on('will-navigate', (e) => e.preventDefault());
+  win.loadFile(path.join(__dirname, '../renderer/index.html'), { hash: TEST ? 'test' : '' });
+}
+
+app.whenReady().then(() => {
+  session.defaultSession.setPermissionRequestHandler((_w, _p, cb) => cb(false));
+  const home = process.env.AGENT_RESORT_HOME;
+  const base = (TEST && process.env.AGENT_RESORT_OPENROUTER) || OPENROUTER;
+  const keys = new KeyStore(path.join(app.getPath('userData'), 'openrouter.key'), { allowPlain: TEST });
+  engine = new Engine({
+    hasKey: () => keys.has(),
+    agents: require('./agents'),
+    dataFile: path.join(app.getPath('userData'), 'resort.json'),
+    workspace: home ? path.join(home, 'workspace') : path.join(app.getPath('documents'), 'Agent Resort'),
+    runners: { practice: createPracticeRunner({ stepMs: Number(process.env.AGENT_RESORT_STEP) || 4500 }), live: createClaudeRunner({ findProgram: () => (app.isPackaged ? findClaude() : undefined), getKey: () => keys.get(), openrouterBase: base, openrouterDir: path.join(app.getPath('userData'), 'openrouter-sessions') }) },
+  });
+
+  // Only an installer made for a GitHub release carries an update address.
+  const canUpdate = app.isPackaged && fs.existsSync(path.join(process.resourcesPath, 'app-update.yml'));
+  const updater = new Updater({ auto: canUpdate ? require('electron-updater').autoUpdater : null, version: app.getVersion(), busy: () => engine.busy() });
+  const snapshot = () => ({ ...engine.snapshot(), update: updater.state });
+  updater.on('change', () => engine.emit('change'));
+  setTimeout(() => updater.check({ quiet: true }), 8000);
+
+  let timer = null;
+  engine.on('change', () => {
+    timer ??= setTimeout(() => { timer = null; if (win && !win.isDestroyed()) win.webContents.send('state', snapshot()); }, 60);
+  });
+  const notify = (title, body) => {
+    if (!win || win.isDestroyed() || win.isFocused() || !Notification.isSupported()) return;
+    const n = new Notification({ title, body });
+    n.on('click', () => { win.show(); win.focus(); });
+    n.show();
+  };
+  engine.on('approval', ({ agent, label }) => notify(`${agent.name} needs your OK`, label));
+  engine.on('finished', ({ agent, task }) => {
+    if (task.status === 'done') notify(`${agent.name} finished`, task.prompt.slice(0, 100));
+    if (task.status === 'failed') notify(`${agent.name} hit a problem`, (task.error || '').slice(0, 140));
+  });
+
+  // Every handler answers {ok, value|error} so the window can show the real reason.
+  const handle = (name, fn) => ipcMain.handle(name, async (e, ...args) => {
+    if (e.senderFrame !== win?.webContents.mainFrame) return { ok: false, error: 'Not allowed' };
+    try { return { ok: true, value: await fn(...args) }; } catch (err) { return { ok: false, error: err.message }; }
+  });
+  handle('state', () => snapshot());
+  handle('notes', (agentId, text) => engine.setNotes(agentId, text));
+  handle('update-check', () => updater.check());
+  handle('update-download', () => { updater.download(); });
+  handle('update-install', () => updater.install());
+  handle('submit', (agentId, prompt) => engine.submit(agentId, prompt));
+  handle('stop', (taskId) => engine.stop(taskId));
+  handle('answer', (id, decision) => engine.answer(id, decision));
+  handle('settings', (patch) => engine.setSettings(patch || {}));
+  handle('rename', (agentId, name) => engine.rename(agentId, name));
+  handle('brain', (agentId, brain) => engine.setBrain(agentId, brain));
+  handle('free-models', () => listFreeModels(base));
+  // The key goes in and never comes back out to the window.
+  handle('save-key', async (key) => {
+    key = String(key || '').trim();
+    if (!/^sk-or-[\w-]{10,200}$/.test(key)) throw new Error('That does not look like an OpenRouter key. It starts with sk-or-');
+    const checked = await checkKey(base, key);
+    keys.set(key); engine.emit('change');
+    return checked;
+  });
+  handle('remove-key', () => { keys.clear(); engine.emit('change'); });
+  // Arena: copy the text and open the site. The person pastes and sends it; nothing is automated there.
+  handle('arena', async (text) => {
+    clipboard.writeText(String(text));
+    if (!TEST) await shell.openExternal('https://arena.ai/');
+  });
+  handle('new-conversation', (agentId) => engine.newConversation(agentId));
+  handle('open-folder', async (agentId) => {
+    engine.agent(agentId);
+    const err = await shell.openPath(engine.cwd(agentId));
+    if (err) throw new Error(err);
+  });
+  handle('open-file', async (agentId, rel) => {
+    engine.agent(agentId);
+    const root = engine.cwd(agentId);
+    const full = path.resolve(root, String(rel));
+    if (!isInside(root, full)) throw new Error('That file is outside the agent\'s folder');
+    if (!fs.existsSync(full)) throw new Error('That file is no longer there');
+    if (!SAFE_TO_OPEN.has(path.extname(full).toLowerCase())) return shell.showItemInFolder(full);
+    const err = await shell.openPath(full);
+    if (err) throw new Error(err);
+  });
+
+  createWindow();
+  app.on('activate', () => { if (!BrowserWindow.getAllWindows().length) createWindow(); });
+});
+
+app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
+app.on('window-all-closed', () => app.quit());
+app.on('before-quit', () => engine?.close());

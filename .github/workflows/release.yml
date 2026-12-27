@@ -1,0 +1,34 @@
+# Pushing a tag such as v0.3.1 builds the Windows installer and publishes it.
+# Installed apps see it the next time they check for updates.
+name: Release
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: write
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Tag must match the version in package.json
+        shell: bash
+        run: test "v$(node -p "require('./package.json').version")" = "$GITHUB_REF_NAME"
+      - run: npm ci
+      - run: node --test test/engine.test.js
+      - run: npm run build
+      - name: Build and publish
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: >
+          npx electron-builder --win --x64 --publish always
+          -c.publish.provider=github
+          -c.publish.owner="${GITHUB_REPOSITORY%%/*}"
+          -c.publish.repo="${GITHUB_REPOSITORY##*/}"
+          -c.publish.releaseType=release
