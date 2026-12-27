@@ -116,6 +116,25 @@ function agentTools(c) {
       return say(`Average loudness ${r.loudness} LUFS (social media aims for about -14). Loudest peak ${r.peak} dB (above -1 can distort). Loudness range ${r.range} LU.\nSilent gaps over 1.5 seconds: ${r.gaps.slice(0, 60).map(([x, y]) => `${V.clock(x)} to ${V.clock(y)}`).join(', ') || 'none'}.`);
     });
   }
+  if (agent.builder) {
+    const b = c.builder, go = { signal, progress: (l) => on.progress('engine', l) };
+    const clicks = z.array(z.string().max(200)).max(8).optional().describe('CSS selectors to click, in order, before the picture is taken, such as #open-settings');
+    const files = async () => (await b.changes()).map((f) => `${f.file}  +${f.plus} -${f.minus}`).join('\n') || 'No changes';
+    // Running changed code is running a command, so it is asked like one.
+    const mayRun = async () => { if (!(await on.approve('test-app', {}, await files(), { title: `${agent.name} wants to test the changed app`, why: 'This runs the changed code on your computer, in a test copy with its own data. Your island is not touched.', more: 'Allow all tests for this task' }))) throw new Error('The user said no to running the changed app. Do not try another way.'); };
+    add('check_app', 'Build the changed app, run its tests, start a test copy and get its picture. Needed before publishing. The first time takes several minutes.', { clicks }, async ({ clicks: k }) => { await mayRun(); const png = await b.check({ clicks: k, ...go }); return say('Everything passed: it builds, the tests pass and it starts without errors. This is the test copy:', pic(png, 'png')); });
+    add('see_app', 'Get another picture of the test copy after clicking somewhere. Use it after check_app.', { clicks }, async ({ clicks: k }) => { await mayRun(); await b._build(go); return say('The test copy:', pic(await b.picture({ clicks: k, ...go }), 'png')); });
+    add('open_test_copy', 'Open the test copy on the user\'s screen so they can try it. Only after check_app passed.', {}, async () => { await b.tryIt(); return say('It is open on the user\'s screen. It has its own empty data, so their agents and files are not in it.'); });
+    add('get_latest', 'Get the newest published source again and keep the unpublished changes.', {}, async () => say(await b.prepare({ cwd, signal })));
+    add('go_back', 'Put the source back. Leave version out to drop all unpublished changes, or give an earlier version to bring that one back. It still has to be checked and published.', { version: z.string().max(20).optional() }, async ({ version }) => say(`${await b.goBack(version)} Versions: ${(await b.versions()).join(', ')}.`));
+    add('publish_app', 'Ask the user to publish the checked changes as a new version. They see the summary and the list of files.', { summary: z.string().min(5).max(800).describe('What is new, in plain words for someone who does not read code'), big: z.boolean().default(false).describe('true for a new feature, false for a fix or small change') }, async ({ summary, big }) => {
+      const p = await b.plan({ big });
+      const ok = await on.approve('publish-app', {}, `${summary}\n\n${p.files.map((f) => `${f.file}  +${f.plus} -${f.minus}`).join('\n')}`, { once: true, title: `Publish version ${p.version} of this app?`, why: `The code goes to your public GitHub page and becomes the next update.${p.safety.length ? ` Careful: this also changes parts that keep you safe or start the app (${p.safety.join(', ')}). Ask what changed there if you are not sure.` : ''}`, yes: 'Publish' });
+      if (!ok) throw new Error('The user said no. Nothing was published and the changes are kept. Ask what they want different.');
+      on.progress('desk', `Sending version ${p.version}`); await b.publish(p, summary);
+      return say(`Version ${p.version} is on GitHub, which now builds the installer. That takes about 5 to 10 minutes. The app then shows "Update available" by itself.`);
+    });
+  }
   return list;
 }
 

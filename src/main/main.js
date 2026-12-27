@@ -14,6 +14,8 @@ const { isInside } = require('./inside');
 const { findClaude } = require('./find-claude');
 const { BINS } = require('./file-kinds');
 const { SCHEME, serve } = require('./file-scheme');
+const { AppBuilder } = require('./app-builder');
+const { writeIsland } = require('./island-facts');
 const { Updater } = require('./updater');
 const { createPracticeRunner } = require('./practice-runner');
 
@@ -41,6 +43,21 @@ function createWindow() {
   win.loadFile(path.join(__dirname, '../renderer/index.html'), { hash: TEST ? 'test' : '' });
 }
 
+/** For the app builder: open, click, take a picture, note any problem, close. Test copies only. */
+async function snap(file) {
+  const problems = [], js = (c) => win.webContents.executeJavaScript(c), wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  win.webContents.on('console-message', (e) => { if (e.level === 'error') problems.push(e.message); });
+  try {
+    for (let i = 0; ; i++) { if (await js('!!window.__t').catch(() => false)) break; if (i > 200) throw new Error(`The window did not open: ${await js('document.body.innerText.slice(0, 300)').catch(() => '')}`); await wait(200); }
+    await js('window.__t.frame(60)');
+    for (const s of JSON.parse(process.env.AGENT_RESORT_CLICKS || '[]')) { if (!await js(`(() => { const n = document.querySelector(${JSON.stringify(s)}); n?.click(); return !!n; })()`)) throw new Error(`There is nothing to click at ${s}`); await wait(500); await js('window.__t.frame(30)'); }
+    // Wait until the window has really drawn the last change, then throw away one picture: the first can be an older frame.
+    await js('new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))'); await wait(400); await win.webContents.capturePage(); win.webContents.invalidate(); await wait(300);
+    fs.writeFileSync(file, (await win.webContents.capturePage()).toPNG());
+  } catch (e) { problems.push(e.message); }
+  fs.writeFileSync(`${file}.json`, JSON.stringify({ problems })); app.exit(0);
+}
+
 app.whenReady().then(() => {
   session.defaultSession.setPermissionRequestHandler((_w, _p, cb) => cb(false));
   const home = process.env.AGENT_RESORT_HOME;
@@ -54,12 +71,26 @@ app.whenReady().then(() => {
   const cloudBase = (TEST && process.env.AGENT_RESORT_SERVICE) || undefined;
   const paintWithKey = (o) => { const saved = keys.cloudflare.get(); if (!saved) throw new Error('The Cloudflare details are missing. The user can add them in Settings.'); return paint({ ...o, ...JSON.parse(saved), base: cloudBase }); };
   const hear = (o) => { const saved = keys.cloudflare.get(); if (!saved) throw new Error('Captions and transcripts need the Cloudflare details in Settings.'); return transcribe({ ...o, ...JSON.parse(saved), base: cloudBase }); };
+  // The source this app was built from. Only an installed copy that updates from GitHub knows it.
+  const source = () => {
+    if (TEST) return process.env.AGENT_RESORT_SOURCE || null;
+    try { const y = fs.readFileSync(path.join(process.resourcesPath, 'app-update.yml'), 'utf8'), get = (k) => new RegExp(`^${k}: *['"]?([\\w.-]+)`, 'm').exec(y)?.[1]; return get('provider') === 'github' ? `https://github.com/${get('owner')}/${get('repo')}.git` : null; } catch { return null; }
+  };
+  const builder = new AppBuilder({ home: inData('app-builder'), remote: source(), electronArgs: TEST ? JSON.parse(process.env.AGENT_RESORT_ARGS || '[]') : [], onPublished: (v) => watchFor(v) });
+  const doc = (f) => { try { return fs.readFileSync(path.join(app.getAppPath(), f), 'utf8'); } catch { return ''; } };
+  /** The whole island as it looks now. */
+  const shot = async () => {
+    if (!win || win.isDestroyed()) return null;
+    const img = nativeImage.createFromDataURL(await win.webContents.executeJavaScript('window.islandPhoto()'));
+    return img.isEmpty() ? null : (img.getSize().width > 1400 ? img.resize({ width: 1400 }) : img).toPNG();
+  };
+  const island = (cwd, id) => writeIsland(engine, cwd, { version: app.getVersion(), docs: [['What the app can do', doc('README.md')], ['What is built, planned and known to be missing', doc('PROGRESS.md')]] }, shot, id);
   engine = new Engine({
     hasKey: (id) => keys[id].has(),
     agents: require('./agents'),
     dataFile: path.join(app.getPath('userData'), 'resort.json'),
     workspace: home ? path.join(home, 'workspace') : path.join(app.getPath('documents'), 'Agent Resort'),
-    runners: { practice: createPracticeRunner({ stepMs: Number(process.env.AGENT_RESORT_STEP) || 4500 }), live: createClaudeRunner({ paint: paintWithKey, hear, pdf: htmlToPdf, ffmpeg: () => findFfmpeg(), findProgram: () => (app.isPackaged ? findClaude() : undefined), getKey: (id) => keys[id].get(), serviceBase, serviceDir: (id) => inData(`${id}-sessions`) }) },
+    runners: { practice: createPracticeRunner({ stepMs: Number(process.env.AGENT_RESORT_STEP) || 4500 }), live: createClaudeRunner({ builder, island, paint: paintWithKey, hear, pdf: htmlToPdf, ffmpeg: () => findFfmpeg(), findProgram: () => (app.isPackaged ? findClaude() : undefined), getKey: (id) => keys[id].get(), serviceBase, serviceDir: (id) => inData(`${id}-sessions`) }) },
   });
 
   /** A small JPEG of a picture or video, or null when this computer cannot make one. */
@@ -77,6 +108,8 @@ app.whenReady().then(() => {
   const snapshot = () => ({ ...engine.snapshot(), update: updater.state });
   updater.on('change', () => engine.emit('change'));
   setTimeout(() => updater.check({ quiet: true }), 8000);
+  /** After a new version was sent off, look for it until GitHub has built it. */
+  const watchFor = (version) => { let left = 30; const t = setInterval(() => { if (updater.state.next === version || !left--) clearInterval(t); else updater.check({ quiet: true, again: true }); }, 60000); };
 
   let timer = null;
   engine.on('change', () => {
@@ -189,6 +222,7 @@ app.whenReady().then(() => {
   });
 
   createWindow();
+  if (TEST && process.env.AGENT_RESORT_SNAP) snap(process.env.AGENT_RESORT_SNAP);
   app.on('activate', () => { if (!BrowserWindow.getAllWindows().length) createWindow(); });
 });
 

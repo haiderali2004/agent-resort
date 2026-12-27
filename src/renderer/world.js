@@ -398,6 +398,12 @@ export class World {
     const who = this.ray.intersectObjects([...this.people.values()].map((p) => p.m.hit), false)[0], bin = this.delivery.pick(this.ray);
     return bin && !(who?.distance < bin.distance) ? { bin: bin.object.userData.binId } : { agent: who?.object.userData.agentId };
   }
+  /** The whole island as it looks now, whatever the camera is doing. Returns a picture as a data address. */
+  photo() {
+    const c = this.camera, pos = c.position.clone(), turn = c.quaternion.clone();
+    c.position.copy(this.home.pos); c.lookAt(this.home.target); c.updateMatrixWorld(); this.render();
+    const png = this.renderer.domElement.toDataURL('image/png'); c.position.copy(pos); c.quaternion.copy(turn); c.updateMatrixWorld(); this.render(); return png;
+  }
   /** Where a point over someone's head (or a sign) lands on screen. */
   project(v) { const r = this.renderer.domElement, q = v.clone().project(this.camera); return { x: ((q.x + 1) / 2) * r.clientWidth, y: ((1 - q.y) / 2) * r.clientHeight, on: q.z < 1 && Math.abs(q.x) < 1.05 && Math.abs(q.y) < 1.05 }; }
   headOf(id) { const p = this.people.get(id); if (p.fixed) return p.m.root.position.clone().setY(p.m.root.position.y + 3); return p.m.root.position.clone().setY(p.place === 'pool' && !p.path.length ? 2.4 : 3.2); }

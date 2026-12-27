@@ -116,3 +116,19 @@ Every file your agents make also shows in one of six bins beside the library: Pi
 - The bins only point at the files in each agent's folder. Nothing is moved, copied or deleted.
 - A file is on record as soon as its task ends. The pigeon only shows it arriving.
 - If your computer is set to show fewer animations, the pigeons sit on the library roof and files go straight in.
+
+## Improving the app from inside
+
+**Island planner** looks at a fresh picture of your island and at how you use it, then suggests improvements. Each idea ends with a message you can paste to the App builder.
+
+**App builder** changes the app itself.
+
+1. Install Git once: open Command Prompt as administrator and run `choco install git -y`, then restart the app. Node.js is needed too.
+2. Add the App builder from **Add agent** and tell it what to change.
+3. It asks before it tests the changed app, and again before it publishes. The first time, Git opens a window where you sign in to GitHub.
+4. GitHub builds the new version in about 5 to 10 minutes. The app then shows **Update available**.
+
+- It works on a separate copy of the code, so the app you are using cannot break while it works.
+- Only code that builds, passes its tests and really starts can be published.
+- To undo an update, ask it to bring back an earlier version. If the app ever does not open, install an older one from the Releases page on GitHub.
+- The code is public, so keep names, keys and client details out of your requests.

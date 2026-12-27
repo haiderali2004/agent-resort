@@ -20,7 +20,7 @@ const ACTIVE = new Set(['queued', 'running', 'waiting']);
 // Which place on the island a tool belongs to.
 function stationForTool(tool) {
   if (['Write', 'Edit', 'NotebookEdit', 'mcp__resort__make_image', 'mcp__resort__save_document'].includes(tool)) return 'workshop';
-  if (/^mcp__resort__(make_clip|get_transcript|video_info|look_at|check_audio)$/.test(tool)) return 'engine';
+  if (/^mcp__resort__(make_clip|get_transcript|video_info|look_at|check_audio|check_app|see_app|open_test_copy)$|^test-app$/.test(tool)) return 'engine';
   if (['Read', 'Glob', 'Grep', 'WebSearch', 'WebFetch'].includes(tool)) return 'library';
   if (/^(Bash|PowerShell|KillShell|BashOutput|TaskOutput|TaskStop)$/.test(tool)) return 'engine';
   return 'gazebo';
@@ -44,6 +44,12 @@ function describeTool(tool, input = {}) {
     case 'mcp__resort__get_transcript': return `Listening to ${base(input.file)}`;
     case 'mcp__resort__video_info': case 'mcp__resort__look_at': return `Looking at ${base(input.file)}`;
     case 'mcp__resort__check_audio': return `Checking the sound of ${base(input.file)}`;
+    case 'mcp__resort__check_app': case 'test-app': return 'Testing the changed app';
+    case 'mcp__resort__see_app': return 'Looking at the test copy';
+    case 'mcp__resort__open_test_copy': return 'Opening the test copy';
+    case 'mcp__resort__get_latest': return 'Getting the newest code';
+    case 'mcp__resort__go_back': return `Going back to ${input.version || 'the published version'}`;
+    case 'mcp__resort__publish_app': case 'publish-app': return 'Publishing a new version';
     case 'mcp__resort__make_image': return `Painting: ${cut(input.prompt, 60)}`;
     case 'mcp__resort__ask_agents': return 'Giving out work';
     default: return `Using ${tool}`;
@@ -104,6 +110,8 @@ class Engine extends EventEmitter {
   /** False for the files the app itself writes into an agent's folder. */
   _made(agent, f) {
     const keeper = agent.keeper || (agent.id.startsWith('log-keeper-') && !this.agents.includes(agent)), reader = agent.readAll || !this.agents.includes(agent);
+    if ((agent.planner || (/^island-planner-/.test(agent.id) && !this.agents.includes(agent))) && /^island\.(md|png)$/.test(f)) return false;
+    if ((agent.builder || (/^app-builder-/.test(agent.id) && !this.agents.includes(agent))) && /^app(-old-\d+)?[\\/]/.test(f)) return false; // the app's own source
     return !(reader && f === 'recent-work.md') && !(keeper && (f === 'index.md' || f.startsWith('logs' + path.sep)));
   }
 
@@ -214,7 +222,7 @@ class Engine extends EventEmitter {
   editAgent(agentId, form, brain) {
     const a = this.agent(agentId), i = this.custom.findIndex((c) => c.id === agentId);
     if (i < 0) throw new Error('Only agents you added can be edited.');
-    const old = this.custom[i], def = cleanDef({ ...form, readAll: old.readAll, lead: old.lead, keeper: old.keeper, images: old.images, video: old.video, preset: old.preset, hint: old.hint }, agentId);
+    const old = this.custom[i], def = cleanDef({ ...form, readAll: old.readAll, lead: old.lead, keeper: old.keeper, planner: old.planner, builder: old.builder, images: old.images, video: old.video, preset: old.preset, hint: old.hint }, agentId);
     this._nameFree(def.name, agentId);
     this.custom[i] = def; delete this.names[agentId];
     Object.assign(a, toAgent(def));
@@ -270,7 +278,7 @@ class Engine extends EventEmitter {
   /** Choose which model an agent thinks with. Tasks already queued keep the one they were given. */
   setBrain(agentId, brain) {
     const a = this.agent(agentId), ok = this._validBrain(a, brain);
-    if (!ok) throw new Error(a.claudeOnly ? `${a.name} needs web search, which only works with Claude here.` : 'Only free models can be used.');
+    if (!ok) throw new Error(a.builder ? `${a.name} works only with Claude, because it changes the app itself.` : a.claudeOnly ? `${a.name} needs web search, which only works with Claude here.` : 'Only free models can be used.');
     a.brain = this.brains[agentId] = ok;
     delete this.sessions[`${agentId}:${ok.provider}`]; // a different free model should not inherit half a conversation
     this._changed(true);
@@ -303,7 +311,7 @@ class Engine extends EventEmitter {
   _team() {
     return this.active().filter((a) => !a.lead).map((a) => ({
       name: a.name, job: a.job,
-      can: ['write files', a.images && 'make pictures', a.video && 'cut videos and add captions', 'save Word and PDF files', a.tools.includes('WebSearch') && a.brain.provider === 'claude' && 'search the web', a.tools.includes('Bash') && a.brain.provider === 'claude' && 'run commands'].filter(Boolean).join(', '),
+      can: ['write files', a.images && 'make pictures', a.video && 'cut videos and add captions', a.planner && 'suggest improvements for this app', a.builder && 'change this app', 'save Word and PDF files', a.tools.includes('WebSearch') && a.brain.provider === 'claude' && 'search the web', a.tools.includes('Bash') && a.brain.provider === 'claude' && 'run commands'].filter(Boolean).join(', '),
     }));
   }
 
@@ -464,7 +472,8 @@ class Engine extends EventEmitter {
       briefMark: (mark) => { if (mark) this.briefs[sessionKey] = mark; return this.briefs[sessionKey]; },
       session: (id) => { if (task.mode === 'live') this.sessions[sessionKey] = id; },
       forgetSession: () => { delete this.sessions[sessionKey]; },
-      approve: (tool, input, detail) => {
+      /** `ask` can hold a title, a reason and button texts. With once, one OK covers one time only. */
+      approve: (tool, input, detail, ask = {}) => {
         if (allowedForTask.has(tool)) return Promise.resolve(true);
         if (ctrl.signal.aborted) return Promise.resolve(false);
         return new Promise((done) => {
@@ -475,7 +484,7 @@ class Engine extends EventEmitter {
             if (!this.approvals.delete(id)) return;
             ctrl.signal.removeEventListener('abort', onAbort);
             const ok = decision !== 'deny';
-            if (decision === 'allow-task') allowedForTask.add(tool);
+            if (decision === 'allow-task' && !ask.once) allowedForTask.add(tool);
             const stillWaiting = [...this.approvals.values()].some((a) => a.taskId === task.id);
             if (!stillWaiting && task.status === 'waiting') {
               task.status = 'running';
@@ -488,7 +497,7 @@ class Engine extends EventEmitter {
           };
           const onAbort = () => finish('deny');
           ctrl.signal.addEventListener('abort', onAbort);
-          this.approvals.set(id, { id, taskId: task.id, agentId: agent.id, tool, label, detail, at: Date.now(), resolve: finish, from: before?.station });
+          this.approvals.set(id, { id, taskId: task.id, agentId: agent.id, tool, label, detail, ask, at: Date.now(), resolve: finish, from: before?.station });
           task.status = 'waiting';
           this._place(agent.id, 'desk', 'Needs your OK');
           this._changed(true);

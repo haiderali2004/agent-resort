@@ -39,6 +39,8 @@ module.exports = [
   { id: 'logs', job: 'Log keeper', needs: 'click', note: 'His drones collect every agent\'s log into one folder, without using any AI. Ask him what happened and when.' },
   { id: 'images', job: 'Image maker', covers: 'Image generation', needs: 'click', free: true, note: 'Makes pictures for posts, pins, stories and banners. Add your free Cloudflare details in Settings first.' },
   { id: 'editor', job: 'Video editor', covers: 'Video editor, clipping, audio analyser', needs: 'click', note: 'Cuts clips, makes them vertical and adds captions. Needs FFmpeg on this PC, and your Cloudflare details for captions.' },
+  { id: 'planner', job: 'Island planner', needs: 'click', note: 'Looks at your island and how you use it, then suggests ways to make it more useful, more fun or better looking.' },
+  { id: 'builder', job: 'App builder', needs: 'click', note: 'Changes this app for you. It tests every change, and a new version goes out only after your OK. Needs Git on this PC.' },
   { id: 'clients', job: 'Client finder', needs: 'click', note: 'Finds local businesses with no website or a weak one, and drafts a message for each.' },
   { id: 'listings', job: 'Product listing writer', needs: 'click', free: true, note: 'Writes titles, descriptions, FAQ and tags for digital products.' },
   { id: 'clips', job: 'Clip planner', needs: 'click', free: true, note: 'Picks the best moments from a transcript, with hooks and captions.' },

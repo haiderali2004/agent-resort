@@ -19,6 +19,7 @@ Last updated: 2026-12-28
 - v0.3.2: Z.ai as a second free service, now Leo's default. Services live in `src/main/providers.js`
 - v0.4: add, edit and remove agents in the app (`src/main/custom.js`), six ready-made ones, room for 12
 - v0.4.1: five more ready-made agents: client finder, listing writer, clip planner, PC deal checker, exam maker
+- v0.9: Island planner (`island-facts.js`, gets facts and a photo of the island) and App builder (`app-builder.js`: own copy of the source, fixed check and publish steps)
 - v0.8: file bins (`file-bins.js`, `file-kinds.js`, record in `files.json`), previews over `resort-file://` (`file-scheme.js`), panel (`renderer/files.js`), bins and pigeons (`renderer/delivery.js`)
 - v0.7: Video editor (`video.js` runs FFmpeg, `speech.js` gets words from Cloudflare Whisper), captions that follow the voice
 - v0.7: Word and PDF files for every agent (`documents.js`, `pdf.js`), Attach button. The app's own agent tools live in `agent-tools.js`
@@ -31,11 +32,12 @@ Last updated: 2026-12-28
 
 ## Tested
 - v0.3 packaged app on Linux: a full task through the real Claude Code program, update check, damaged and good downloads
-- `npm test`: 34 tests. Eight of them drive the real Claude Code program against a fake local API
+- `npm test`: 38 tests. Eight of them drive the real Claude Code program against a fake local API
 - The full app in Practice mode on Linux, checked with screenshots
 - The owner started v0.1 on Windows 10 with Node 26, and confirmed v0.3.2 works
 
 ## Not tested
+- App builder on Windows, with a real GitHub sign-in and a real model
 - A real OpenRouter key (tested against a fake server only)
 - Real speech through Cloudflare Whisper (the words were made up in tests)
 - FFmpeg 9.1 on Windows (tested with 6.1 on Linux), video previews and Urdu captions on Windows
@@ -51,6 +53,7 @@ Last updated: 2026-12-28
 6. Next, in this order: 3D modeller (coded shapes), auto-poster (platform approvals), video maker (paid)
 
 ## Decisions
+- The App builder has no command tool. Its git history sits outside its folder, only checked contents can be published, and every publish needs its own OK. It pushes main and the version tag together, and the tag starts the release
 - The file record is the truth and pigeons are only animation: bin numbers wait for the bird, the panel does not
 - Previewed web pages run boxed in: their scripts cannot reach the app or read files
 - Copies handed between agents (`from-...` folders) stay out of the bins, so a file shows once

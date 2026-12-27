@@ -38,7 +38,7 @@ function friendlyError(text) {
   return text;
 }
 
-function createClaudeRunner({ env, maxTurns = 80, getKey = () => '', findProgram = () => undefined, paint = null, hear = null, pdf = null, ffmpeg = () => null, serviceBase = {}, serviceDir = () => undefined } = {}) {
+function createClaudeRunner({ env, maxTurns = 80, getKey = () => '', findProgram = () => undefined, paint = null, hear = null, pdf = null, ffmpeg = () => null, builder = null, island = null, serviceBase = {}, serviceDir = () => undefined } = {}) {
   return async function run({ agent, notes, task, cwd, sessionId, model, brain, controller, on }) {
     const { query, tool, createSdkMcpServer } = await import('@anthropic-ai/claude-agent-sdk');
 
@@ -49,8 +49,12 @@ function createClaudeRunner({ env, maxTurns = 80, getKey = () => '', findProgram
     // Free models vary a lot, so they never get commands. Web search is run by Anthropic and does not exist there.
     const tools = free ? agent.tools.filter((t) => ['Read', 'Write', 'Edit', 'Glob', 'Grep'].includes(t)) : agent.tools;
 
+    if (agent.planner && island) await island(cwd, agent.id);
+    const source = agent.builder ? await builder.prepare({ cwd, signal: controller.signal, progress: (l) => on.progress('library', l) }) : ''; // the newest code, before it starts
+    const steps = agent.builder ? 300 : maxTurns;
+
     const team = agent.lead ? `\n\nYour team:\n${on.team().map((a) => `- ${a.name}, ${a.job}. Can: ${a.can}.`).join('\n')}` : '';
-    const special = agentTools({ tool, agent, cwd, task, on, signal: controller.signal, free, paint, hear, pdf, ffmpeg });
+    const special = agentTools({ tool, agent, cwd, task, on, signal: controller.signal, free, paint, hear, pdf, ffmpeg, builder });
     const mcpServers = { resort: createSdkMcpServer({ name: 'resort', alwaysLoad: true, tools: special }) };
 
     const program = findProgram(); // undefined: let the SDK use its own copy (running from source)
@@ -61,7 +65,8 @@ function createClaudeRunner({ env, maxTurns = 80, getKey = () => '', findProgram
     const brief = role + team, mark = createHash('sha256').update(brief).digest('hex').slice(0, 16);
     const news = `[From the app: your instructions changed since this conversation began. These replace the old ones, also where you said something different earlier.]\n\n${brief}\n\n[The user's new message:]\n`;
 
-    const message = task.attached?.length ? `${task.prompt}\n\nFiles the user attached:\n${task.attached.map((f) => `- ${f}`).join('\n')}` : task.prompt;
+    const ask = source ? `${task.prompt}\n\n[From the app: ${source}]` : task.prompt;
+    const message = task.attached?.length ? `${ask}\n\nFiles the user attached:\n${task.attached.map((f) => `- ${f}`).join('\n')}` : ask;
 
     const attempt = async (resume) => {
       let stderr = '';
@@ -74,7 +79,7 @@ function createClaudeRunner({ env, maxTurns = 80, getKey = () => '', findProgram
           cwd,
           resume,
           model: model || undefined,
-          maxTurns,
+          maxTurns: steps,
           systemPrompt: free
             ? `${role}${team}\n\nThe current folder is ${cwd}. Use full paths inside it for files. Your only tools are ${[...tools, ...special.map((s) => s.name)].join(', ')}.`
             : { type: 'preset', preset: 'claude_code', append: role + team },
@@ -120,7 +125,7 @@ function createClaudeRunner({ env, maxTurns = 80, getKey = () => '', findProgram
       if (!final) throw new Error(stderr.trim() || 'Claude Code ended without an answer.');
       if (final.is_error || final.subtype !== 'success') {
         const why = {
-          error_max_turns: `Stopped after ${maxTurns} steps without finishing. Send "continue" to carry on.`,
+          error_max_turns: `Stopped after ${steps} steps without finishing. Send "continue" to carry on.`,
         }[final.subtype];
         throw new Error(why || final.result || (final.errors || []).join('\n') || final.subtype);
       }

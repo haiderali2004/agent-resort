@@ -1,12 +1,12 @@
 {
   "name": "agent-resort",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "description": "A 3D resort where your AI agents do real work",
   "main": "src/main/main.js",
   "scripts": {
     "build": "esbuild src/renderer/app.js --bundle --minify --outfile=src/renderer/bundle.js",
     "start": "npm run build && electron .",
-    "test": "node --test test/engine.test.js test/claude.test.js",
+    "test": "node --test test/engine.test.js test/claude.test.js test/builder.test.js",
     "postinstall": "node node_modules/electron/install.js",
     "dist": "npm run build && electron-builder --win --x64 --publish never"
   },
@@ -36,6 +36,8 @@
     },
     "files": [
       "package.json",
+      "README.md",
+      "PROGRESS.md",
       "src/main/**/*",
       "src/renderer/index.html",
       "src/renderer/style.css",

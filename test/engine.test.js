@@ -206,12 +206,12 @@ test('add, edit and remove an agent; it survives a restart and keeps its files',
 
 test('ready-made agents: all work, none twice, and the island has a limit', () => {
   const { e } = make(); const ids = agents.filter((a) => a.needs === 'click').map((a) => a.id);
-  assert.equal(ids.length, 15);
+  assert.equal(ids.length, 17);
   for (const id of ids) { const one = make().e, a = one.agent(one.addPreset(id)); assert.equal(a.brain.provider === 'zai', !!agents.find((x) => x.id === id).free); assert.ok(a.brain.provider === 'claude' || !(a.web || a.commands)); }
   for (const id of ids) e.addPreset(id);
   assert.throws(() => e.addPreset('bugs'), /already/); assert.throws(() => e.addPreset('trading'), /not ready/); assert.throws(() => e.addPreset('constructor'), /not ready/);
   const f = { job: 'x', role: 'You do something.', color: '#5fa8e0', hat: 'cap' };
-  for (let i = 0; i < 5; i++) e.addAgent({ ...f, name: 'Agent ' + i });
+  for (let i = 0; i < 3; i++) e.addAgent({ ...f, name: 'Agent ' + i });
   assert.throws(() => e.addAgent({ ...f, name: 'C' }), /full/);
   assert.equal(new Set(e.active().map((a) => a.name)).size, 24);
 });
@@ -376,4 +376,16 @@ test('showing files in the window: parts of files work, and nothing outside the 
   assert.equal((await get('web/my%20clip%20%231.mp4', { range: 'bytes=50-' })).status, 416);
   assert.match((await get('web/p.html')).headers.get('content-security-policy'), /^sandbox allow-scripts; connect-src https:/);
   for (const u of ['web/..%2F..%2Fsecret.txt', 'web/..%5C..%5Csecret.txt', 'web/.transcripts/x', 'web/', 'web/none.txt']) assert.equal((await get(u)).status, 404, u);
+});
+
+test('one OK for publishing covers one time only, and the planner gets facts without its own tasks', async () => {
+  const fs = require('fs'), os = require('os'), path = require('path'), { Engine } = require('../src/main/engine'), { islandFacts } = require('../src/main/island-facts');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'resort-once-')); let asked = 0;
+  const e = new Engine({ agents: require('../src/main/agents'), dataFile: path.join(dir, 'd.json'), workspace: path.join(dir, 'w'), runners: { live: async ({ on }) => { for (let i = 0; i < 2; i++) await on.approve('publish-app', {}, 'x', { once: true, title: 'Publish?' }); return { text: 'ok' }; } } });
+  e.setSettings({ mode: 'live' }); e.on('approval', () => { asked++; setImmediate(() => e.answer([...e.approvals.keys()][0], 'allow-task')); });
+  const id = e.submit('web', 'make a pink page'), t = e.tasks.find((x) => x.id === id); while (t.status !== 'done') await new Promise((r) => setTimeout(r, 5));
+  assert.equal(asked, 2);
+  const facts = islandFacts(e, { version: '1.2.3', docs: [['Notes', '# Hi']] }, 'none'); assert.match(facts, /Version 1\.2\.3/); assert.match(facts, /1 real tasks, 0 failed/); assert.match(facts, /pink page/); assert.doesNotMatch(islandFacts(e, { version: '1' }, 'web'), /pink page/);
+  const b = e.addPreset('builder'); assert.throws(() => e.setBrain(b, { provider: 'zai', model: 'glm-4.7-flash' }), /only with Claude/);
+  e.close();
 });

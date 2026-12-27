@@ -68,12 +68,12 @@ function drawApprovals() {
     const a = agentOf(p.agentId), command = /^(Bash|PowerShell)$/.test(p.tool);
     const say = (d) => act(async () => { await window.resort.answer(p.id, d); });
     const pretend = state.tasks.find((t) => t.id === p.taskId)?.mode === 'practice';
-    const why = pretend ? 'Practice only. Nothing will really run.' : command ? 'This will run on your computer.' : ['Read', 'Glob', 'Grep'].includes(p.tool) ? `This is outside ${a.name}'s own folder.` : ['Write', 'Edit'].includes(p.tool) ? `This would change something outside ${a.name}'s normal files.` : `${a.name} wants to use ${p.tool}.`;
+    const ask = p.ask || {}, why = pretend ? 'Practice only. Nothing will really run.' : ask.why ? ask.why : command ? 'This will run on your computer.' : ['Read', 'Glob', 'Grep'].includes(p.tool) ? `This is outside ${a.name}'s own folder.` : ['Write', 'Edit'].includes(p.tool) ? `This would change something outside ${a.name}'s normal files.` : `${a.name} wants to use ${p.tool}.`;
     return el('div', { className: 'approval' },
-      el('h2', { textContent: command ? `${a.name} wants to run a command` : ['Read', 'Glob', 'Grep'].includes(p.tool) ? `${a.name} wants to read this` : ['Write', 'Edit'].includes(p.tool) ? `${a.name} wants to change this` : `${a.name} needs your OK` }),
+      el('h2', { textContent: ask.title ? ask.title : command ? `${a.name} wants to run a command` : ['Read', 'Glob', 'Grep'].includes(p.tool) ? `${a.name} wants to read this` : ['Write', 'Edit'].includes(p.tool) ? `${a.name} wants to change this` : `${a.name} needs your OK` }),
       el('p', { textContent: why }), el('pre', { textContent: p.detail, tabIndex: 0 }),
-      el('div', { className: 'row' }, el('button', { className: 'go', textContent: 'Allow once', onclick: say('allow') }), el('button', { textContent: 'No', onclick: say('deny') }),
-        el('button', { textContent: command ? 'Allow all commands for this task' : 'Allow all like this for this task', onclick: say('allow-task') })));
+      el('div', { className: 'row' }, el('button', { className: 'go', textContent: ask.yes || 'Allow once', onclick: say('allow') }), el('button', { textContent: 'No', onclick: say('deny') }),
+        ask.once ? null : el('button', { textContent: ask.more ? ask.more : command ? 'Allow all commands for this task' : 'Allow all like this for this task', onclick: say('allow-task') })));
   }));
 }
 
@@ -97,7 +97,7 @@ function drawWho() {
   const b = w.querySelector('.brain'), br = a.brain, cur = br.provider === 'claude' ? 'claude' : `${br.provider}|${br.model}`, bKey = `${a.id}|${cur}|${freeModels?.length || 0}|${a.web}|${a.commands}`;
   if (b.dataset.key !== bKey) {
     b.dataset.key = bKey;
-    if (a.claudeOnly) b.replaceChildren(el('b', { textContent: 'Brain' }), el('p', { textContent: 'Claude only, for web search' }));
+    if (a.claudeOnly) b.replaceChildren(el('b', { textContent: 'Brain' }), el('p', { textContent: a.builder ? 'Claude only' : 'Claude only, for web search' }));
     else {
       const opt = (value, textContent) => el('option', { value, textContent });
       const sel = el('select', { id: 'brain' }, opt('claude', 'Claude (your account)'), ...state.services.map((s) => {
@@ -372,6 +372,7 @@ async function start() {
   $('#prompt').onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); $('#ask').requestSubmit(); } };
   setInterval(() => { drawCrew(); for (const n of document.querySelectorAll('[data-live]')) { const t = state.tasks.find((x) => x.id === n.dataset.live); if (t) n.textContent = duration(t); } }, 1000);
 
+  window.islandPhoto = () => world.photo(); // for the island planner
   if (TEST) { window.__t = { world, frame: (n = 1, dt = 1 / 30) => { for (let i = 0; i < n; i++) world.step(dt); world.render(); drawLabels(); } }; window.__t.frame(); return; }
   let last = performance.now();
   const loop = (now) => { requestAnimationFrame(loop); const dt = Math.min(0.1, (now - last) / 1000); last = now; world.step(dt); world.render(); drawLabels(); };

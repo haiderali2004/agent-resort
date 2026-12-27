@@ -19,8 +19,8 @@ class Updater extends EventEmitter {
   }
   _set(s) { this.state = { ...this.state, error: undefined, ...s }; this.emit('change'); }
 
-  async check({ quiet = false } = {}) {
-    if (!this.auto || ['checking', 'downloading', 'ready'].includes(this.state.status) || (quiet && this.state.status !== 'idle')) return;
+  async check({ quiet = false, again = false } = {}) {
+    if (!this.auto || ['checking', 'downloading', 'ready'].includes(this.state.status) || (quiet && this.state.status !== 'idle' && !(again && this.state.status === 'latest'))) return;
     this._set({ status: 'checking' });
     try { await this.auto.checkForUpdates(); }
     catch (e) { this._set(quiet ? { status: 'idle' } : { status: 'error', error: explain(e) }); }
