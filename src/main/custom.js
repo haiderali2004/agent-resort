@@ -1,6 +1,6 @@
 'use strict';
 // Agents the user makes in the app, and the ready-made ones they can add with one click.
-const MAX_CUSTOM = 8;
+const MAX_CUSTOM = 20;
 const HATS = ['none', 'hardhat', 'beret', 'explorer', 'cap'];
 const SKINS = ['#c98d62', '#e8b48a', '#8d5a3c', '#d9a27c'], HAIRS = ['#2b1d1a', '#7a3b1d', '#161616', '#4a3a2a'];
 const FILE_TOOLS = ['Read', 'Write', 'Edit', 'Glob', 'Grep'];

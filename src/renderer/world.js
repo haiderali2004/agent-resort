@@ -11,7 +11,11 @@ export const PLACES = {
   engine:   { angle: deg(309), title: 'Engine room' },
   desk:     { angle: deg(348), title: 'Front desk' },
 };
-const LOUNGE = [240, 270, 300, 210, 330, 180, 0, 150, 30, 120, 60, 90];
+// Chairs in the order they fill up: 12 around the pool, then 12 on the front lawn looking out to sea.
+const SEATS = [
+  ...[240, 270, 300, 210, 330, 180, 0, 150, 30, 120, 60, 90].map((d) => ({ a: deg(d), r: 8.6, turn: 0 })),
+  ...[96, 84, 108, 72, 120, 60, 132, 48, 144, 36, 156, 24].map((d) => ({ a: deg(d), r: 15.6, turn: Math.PI })),
+];
 
 const mats = new Map();
 const mat = (color, o = {}) => {
@@ -109,6 +113,7 @@ function character(a) {
   const legL = limb(-0.16, 0.5, 0.3, 0.12, '#2d4356', shoe()), legR = limb(0.16, 0.5, 0.3, 0.12, '#2d4356', shoe());
   const hammer = group(cyl(0.035, 0.035, 0.5, '#a9784f', 0, 0, 0, 6), box(0.32, 0.15, 0.15, '#8a97a5', 0, 0.26, 0)); hammer.position.set(0, -0.52, 0.18); hammer.rotation.x = Math.PI / 2; armR.add(hammer);
   const book = group(box(0.3, 0.03, 0.4, '#fff', -0.15, 0, 0), box(0.3, 0.03, 0.4, '#fff', 0.15, 0, 0), box(0.64, 0.02, 0.44, '#5b6fc0', 0, -0.03, 0)); book.position.set(0, 1.12, 0.52); book.rotation.x = 0.55;
+  for (const o of [smile, ...eyes.children]) o.castShadow = false; // too small to see, and there can be 24 of us
   body.add(torso, head, armL, armR, legL, legR, book);
   const hit = new THREE.Mesh(new THREE.CapsuleGeometry(0.75, 1.3, 4, 8), new THREE.MeshBasicMaterial({ visible: false })); hit.position.y = 1.1; hit.userData.agentId = a.id; root.add(hit);
   const ring = new THREE.Mesh(new THREE.RingGeometry(0.62, 0.78, 32), new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.9 })); ring.rotation.x = -Math.PI / 2; ring.position.y = 0.07; ring.visible = false; root.add(ring);
@@ -149,13 +154,13 @@ export class World {
     if (old) { m.root.position.copy(old.m.root.position); m.root.rotation.copy(old.m.root.rotation); m.ring.visible = old.m.ring.visible; this._drop(old); }
     else {
       const used = new Set([...this.people.values()].map((x) => x.seat));
-      const seat = LOUNGE.findIndex((_, i) => !used.has(i)), angle = deg(LOUNGE[Math.max(0, seat)]);
+      const seat = Math.max(0, SEATS.findIndex((_, i) => !used.has(i))), sit = SEATS[seat];
       this.count = (this.count || 0) + 1;
-      p = { id: a.id, i: this.count, seat, slot: 0, lounge: angle, place: 'pool', target: 'pool', path: [], visited: [], dwell: 0, phase: this.count * 1.7, blink: 1 + this.count };
-      m.root.position.copy(polar(angle, 8.6)); m.root.rotation.y = faceCentre(angle);
+      p = { id: a.id, i: this.count, seat, sit, slot: 0, place: 'pool', target: 'pool', path: [], visited: [], dwell: 0, phase: this.count * 1.7, blink: 1 + this.count };
+      m.root.position.copy(polar(sit.a, sit.r)); m.root.rotation.y = faceCentre(sit.a) + sit.turn;
       this.people.set(a.id, p);
     }
-    p.m = m; p.look = a.color + a.hat; p.chair = this._lounger(p.lounge, a.color);
+    p.m = m; p.look = a.color + a.hat; p.chair = this._lounger(p.sit, a.color);
     this.scene.add(m.root);
   }
   remove(id) { const p = this.people.get(id); if (!p) return; this._drop(p); this.people.delete(id); if (this.follow === id) this.overview(); }
@@ -197,9 +202,9 @@ export class World {
     const used = Object.values(PLACES).map((p) => p.angle);
     const clear = (a, gap) => used.every((u) => Math.abs(Math.atan2(Math.sin(a - u), Math.cos(a - u))) > gap);
     const palms = [];
-    for (let i = 0; i < 34; i++) { const a = deg(i * 10.6 + rnd() * 4), r = i % 3 ? 22.8 + rnd() * 2.6 : 15.5 + rnd() * 3; if (!clear(a, r > 22 ? 0.23 : 0.36)) continue; if (Math.sin(a) > 0.55 && (r < 22 || Math.abs(Math.cos(a)) < 0.75)) continue; const p = palm(3.4 + rnd() * 1.9); p.position.copy(polar(a, r)); s.add(p); palms.push(p); }
+    for (let i = 0; i < 34; i++) { const a = deg(i * 10.6 + rnd() * 4), r = i % 3 ? 22.8 + rnd() * 2.6 : 15.5 + rnd() * 3; if (!clear(a, r > 22 ? 0.23 : 0.36)) continue; if (Math.sin(a) > 0.2 && r < 22) continue; if (Math.sin(a) > 0.55 && (r < 22 || Math.abs(Math.cos(a)) < 0.75)) continue; const p = palm(3.4 + rnd() * 1.9); p.position.copy(polar(a, r)); s.add(p); palms.push(p); }
     this.anim.push((t) => palms.forEach((p, i) => { p.userData.top.rotation.z = Math.sin(t * 0.9 + i) * 0.05; }));
-    for (let i = 0; i < 46; i++) { const a = rnd() * 6.283, r = 14 + rnd() * 9; if (!clear(a, 0.3)) continue; const b = mesh(new THREE.IcosahedronGeometry(0.35 + rnd() * 0.4), ['#5fb866', '#4aa65a', '#74c776'][i % 3]); b.position.copy(polar(a, r, 0.2)); s.add(b); if (i % 2) { const f = mesh(new THREE.IcosahedronGeometry(0.13), ['#ff7a9a', '#fff', '#ffd34d'][i % 3]); f.position.copy(polar(a + 0.02, r - 0.35, 0.65)); s.add(f); } }
+    for (let i = 0; i < 46; i++) { const a = rnd() * 6.283, r = 14 + rnd() * 9; if (Math.sin(a) > 0.3 && r < 19) continue; if (!clear(a, 0.3)) continue; const b = mesh(new THREE.IcosahedronGeometry(0.35 + rnd() * 0.4), ['#5fb866', '#4aa65a', '#74c776'][i % 3]); b.position.copy(polar(a, r, 0.2)); s.add(b); if (i % 2) { const f = mesh(new THREE.IcosahedronGeometry(0.13), ['#ff7a9a', '#fff', '#ffd34d'][i % 3]); f.position.copy(polar(a + 0.02, r - 0.35, 0.65)); s.add(f); } }
     // Dock and boat at the front of the island.
     const da = deg(74), dock = new THREE.Group();
     for (let i = 0; i < 9; i++) dock.add(box(2, 0.12, 0.62, i % 2 ? '#c99660' : '#b98659', 0, 0, i * 0.7)); for (const x of [-0.95, 0.95]) for (const z of [0.4, 2.9, 5.4]) dock.add(cyl(0.11, 0.11, 1.8, '#8c6040', x, -0.4, z, 7));
@@ -212,12 +217,12 @@ export class World {
     this.anim.push((t) => clouds.forEach((c, i) => { c.position.x = ((i * 28 + t * 0.5) % 120) - 60; }));
   }
 
-  _lounger(a, colour) {
+  _lounger({ a, r, turn }, colour) {
     const back = box(0.95, 0.12, 0.95, colour, 0, 0.66, -0.98); back.rotation.x = 0.85;
     const g = group(box(0.95, 0.14, 1.7, '#fff', 0, 0.36, 0.2), back, box(0.1, 0.35, 0.1, '#a9784f', -0.38, 0.17, 0.9), box(0.1, 0.35, 0.1, '#a9784f', 0.38, 0.17, 0.9), box(0.1, 0.35, 0.1, '#a9784f', -0.38, 0.17, -0.5), box(0.1, 0.35, 0.1, '#a9784f', 0.38, 0.17, -0.5));
-    g.position.copy(polar(a, 8.6)); g.rotation.y = faceCentre(a); this.scene.add(g);
+    g.position.copy(polar(a, r)); g.rotation.y = faceCentre(a) + turn; this.scene.add(g);
     const u = group(cyl(0.05, 0.05, 2.6, '#fff', 0, 1.3, 0, 6)); for (let i = 0; i < 8; i++) { const m = mesh(new THREE.ConeGeometry(1.35, 0.6, 3, 1, false, i * Math.PI / 4, Math.PI / 4), i % 2 ? '#fff' : colour, 0, 2.7, 0, { side: THREE.DoubleSide }); u.add(m); }
-    u.position.copy(spot(a, 9.2, 1.5)); this.scene.add(u);
+    u.position.copy(spot(a, turn ? r - 0.6 : r + 0.6, 1.5)); this.scene.add(u);
     return [g, u];
   }
 
@@ -225,7 +230,7 @@ export class World {
 
   // Paths: slot -> side of the bench -> ring road -> side of the next bench -> slot.
   _inPath(p, place) {
-    if (place === 'pool') return [{ v: polar(p.lounge, RING), k: 'in' }, { v: spot(p.lounge, RING - 1, -1), k: 'in' }, { v: spot(p.lounge, 8.6, -1), k: 'in' }, { v: polar(p.lounge, 8.6), k: 'in' }];
+    if (place === 'pool') { const { a, r } = p.sit; return [polar(a, RING), spot(a, r > RING ? RING + 1 : RING - 1, -1), spot(a, r, -1), polar(a, r)].map((v) => ({ v, k: 'in' })); }
     const a = PLACES[place].angle, t = SLOTS[p.slot], side = -SIDE;
     return [{ v: spot(a, RING, side), k: 'in' }, { v: spot(a, DESK_R, side), k: 'in' }, { v: spot(a, DESK_R, t), k: 'in' }];
   }
@@ -272,8 +277,9 @@ export class World {
 
   /** Stand between the pool and the character so buildings never hide their face. */
   _viewFrom(p) {
-    const a = p.path.length ? null : p.place === 'pool' ? p.lounge : PLACES[p.place].angle;
+    const a = p.path.length ? null : p.place === 'pool' ? p.sit.a : PLACES[p.place].angle;
     const v = a === null ? new THREE.Vector3(0, 0, 1) : new THREE.Vector3(-Math.cos(a), 0, -Math.sin(a) + 0.5).normalize();
+    if (a !== null && p.place === 'pool' && p.sit.turn) v.set(Math.cos(a), 0, Math.sin(a)); // lawn chairs face the sea
     return v.multiplyScalar(11).setY(4.6);
   }
 
@@ -292,7 +298,7 @@ export class World {
       if (!p.path.length) { p.place = p.heading; p.visited = []; p.dwell = p.place === 'pool' ? 0 : 1.6; walking = false; }
     }
     const place = walking ? null : p.place;
-    if (!walking) face = faceCentre(place === 'pool' ? p.lounge : PLACES[place].angle);
+    if (!walking) face = place === 'pool' ? faceCentre(p.sit.a) + p.sit.turn : faceCentre(PLACES[place].angle);
     if (face !== null) { let d = face - m.root.rotation.y; d = Math.atan2(Math.sin(d), Math.cos(d)); m.root.rotation.y += d * Math.min(1, dt * 10); }
 
     // Pose targets, eased so every change of activity blends.

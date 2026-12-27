@@ -58,7 +58,7 @@ permissions, so read it first. "Allow all commands for this task" skips that che
 ## Add, edit or remove an agent
 
 Press **Add agent**. Pick a ready-made one, or make your own: name, job, colour, instructions, model and what it may do.
-You can add 8, and up to 4 work at the same time. **Edit** under an agent's name changes or removes it; its files stay in its folder.
+You can add 20, and up to 4 work at the same time. **Edit** under an agent's name changes or removes it; its files stay in its folder.
 
 - Running commands always asks you first. Web search and commands need Claude.
 - The Reporter may read, but not change, the other agents' folders. The app also gives it a list of finished tasks.

@@ -42,10 +42,12 @@ function select(id, follow = true) {
 function dot(a) { const d = el('span', { className: 'dot', textContent: a.name[0] }); d.style.background = a.color; d.setAttribute('aria-hidden', 'true'); return d; }
 
 function drawCrew() {
-  const nav = $('#crew');
-  const ids = active().map((a) => a.id + a.color).join();
-  if (nav.dataset.ids !== ids) { nav.dataset.ids = ids; nav.replaceChildren(...active().map((a) => { const b = el('button', { onclick: () => select(a.id) }, dot(a), el('span', { className: 'name' }), el('small')); b.dataset.id = a.id; return b; })); }
-  for (const b of nav.children) {
+  const nav = $('#crew'), all = active(), many = all.length > 7, find = $('#find');
+  nav.classList.toggle('many', many); find.hidden = !many; if (!many) find.value = '';
+  const q = find.value.trim().toLowerCase(), show = q ? all.filter((a) => `${a.name} ${a.job}`.toLowerCase().includes(q)) : all;
+  const ids = show.map((a) => a.id + a.color).join() || 'none';
+  if (nav.dataset.ids !== ids) { nav.dataset.ids = ids; nav.replaceChildren(...show.map((a) => { const b = el('button', { onclick: () => select(a.id) }, dot(a), el('span', { className: 'name' }), el('small')); b.dataset.id = a.id; return b; })); if (!show.length) nav.append(el('p', { className: 'none', textContent: 'No agent matches that.' })); }
+  for (const b of nav.querySelectorAll('button')) {
     const a = agentOf(b.dataset.id), d = doing(a.id);
     b.className = d.kind; b.setAttribute('aria-pressed', a.id === selected);
     b.children[0].textContent = a.name[0]; b.children[1].textContent = a.name; b.children[2].textContent = d.text;
@@ -282,6 +284,9 @@ async function start() {
   canvas.addEventListener('pointermove', (e) => canvas.classList.toggle('over', !e.buttons && !!world.pick(e.clientX, e.clientY)));
   new ResizeObserver(() => { world.resize(); world.render(); drawLabels(); }).observe($('#stage'));
 
+  $('#find').oninput = drawCrew;
+  $('#find').onkeydown = (e) => { if (e.key === 'Enter') $('#crew button')?.click(); if (e.key === 'Escape') { e.target.value = ''; drawCrew(); } };
+  $('#crew').addEventListener('wheel', (e) => { if (!e.deltaX) { $('#crew').scrollLeft += e.deltaY; e.preventDefault(); } }, { passive: false });
   $('#overview').onclick = () => world.overview();
   $('#mode-practice').onclick = act(() => window.resort.settings({ mode: 'practice' }));
   $('#mode-live').onclick = act(() => window.resort.settings({ mode: 'live' }));

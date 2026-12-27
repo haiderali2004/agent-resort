@@ -37,6 +37,11 @@ button:hover { background: #dbeeee; }
 #crew button { flex: 0 1 236px; min-width: 158px; display: grid; grid-template-columns: 34px minmax(0, 1fr); gap: 0 10px; text-align: left; border-radius: var(--round); background: var(--panel); padding: 10px 12px; font-weight: 400; }
 #crew button[aria-pressed=true] { box-shadow: 0 0 0 3px var(--ink); }
 .dot { grid-row: span 2; align-self: center; width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; font: 600 16px Fredoka, sans-serif; color: var(--ink); }
+#crew.many button { flex: 0 0 auto; min-width: 0; width: 138px; grid-template-columns: 28px minmax(0, 1fr); gap: 0 8px; padding: 7px 9px; }
+#crew.many .dot { width: 28px; height: 28px; font-size: 14px; }
+#crew.many .name { font-size: 14px; overflow: hidden; text-overflow: ellipsis; } #crew.many small { font-size: 12px; }
+#find { position: absolute; left: 20px; bottom: 92px; width: 170px; border: 0; border-radius: 999px; padding: 6px 14px; background: var(--panel); font-size: 14px; }
+#crew .none { background: var(--panel); border-radius: var(--round); padding: 10px 14px; margin: 0; }
 #crew .name { font-size: 16px; line-height: 1.25; }
 #crew small { font-size: 13px; color: var(--soft); overflow: hidden; text-overflow: ellipsis; }
 #crew .waiting small { color: #7a4d00; font-weight: 700; }

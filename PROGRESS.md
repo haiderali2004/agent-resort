@@ -19,6 +19,7 @@ Last updated: 2026-12-27
 - v0.3.2: Z.ai as a second free service, now Leo's default. Services live in `src/main/providers.js`
 - v0.4: add, edit and remove agents in the app (`src/main/custom.js`), six ready-made ones, room for 12
 - v0.4.1: five more ready-made agents: client finder, listing writer, clip planner, PC deal checker, exam maker
+- v0.4.2: room for 24 agents (second row of chairs on the lawn), smaller cards and a search box
 
 ## Tested
 - v0.3 packaged app on Linux: a full task through the real Claude Code program, update check, damaged and good downloads
@@ -57,6 +58,6 @@ Last updated: 2026-12-27
 - Work cut off by closing the app is never restarted by itself, because that would spend usage silently
 
 ## Known gaps
-- Room for 12 agents, and 4 at one place
+- Room for 24 agents, and 4 at one place
 - Closing the app stops running agents
 - Web pages are read without asking; treat what agents bring back as unchecked

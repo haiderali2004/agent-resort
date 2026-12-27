@@ -207,12 +207,12 @@ test('ready-made agents: all work, none twice, and the island has a limit', () =
   const { e } = make(); const ids = agents.filter((a) => a.needs === 'click').map((a) => a.id);
   assert.equal(ids.length, 11);
   for (const id of ids) { const one = make().e, a = one.agent(one.addPreset(id)); assert.equal(a.brain.provider === 'zai', !!agents.find((x) => x.id === id).free); assert.ok(a.brain.provider === 'claude' || !(a.web || a.commands)); }
-  for (const id of ids.slice(5)) e.addPreset(id);
+  for (const id of ids) e.addPreset(id);
   assert.throws(() => e.addPreset('bugs'), /already/); assert.throws(() => e.addPreset('trading'), /not ready/); assert.throws(() => e.addPreset('constructor'), /not ready/);
   const f = { job: 'x', role: 'You do something.', color: '#5fa8e0', hat: 'cap' };
-  e.addAgent({ ...f, name: 'A' }); e.addAgent({ ...f, name: 'B' });
+  for (let i = 0; i < 9; i++) e.addAgent({ ...f, name: 'Agent ' + i });
   assert.throws(() => e.addAgent({ ...f, name: 'C' }), /full/);
-  assert.equal(new Set(e.active().map((a) => a.name)).size, 12);
+  assert.equal(new Set(e.active().map((a) => a.name)).size, 24);
 });
 
 test('the reporter gets a fresh summary and may read, not write, the other folders', async () => {
