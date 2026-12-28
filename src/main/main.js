@@ -134,6 +134,8 @@ app.whenReady().then(() => {
   });
   handle('state', () => snapshot());
   handle('notes', (agentId, text) => engine.setNotes(agentId, text));
+  handle('save-routine', (form) => engine.saveRoutine(form));
+  handle('delete-routine', (id) => engine.deleteRoutine(id));
   handle('update-check', () => updater.check());
   handle('update-download', () => { updater.download(); });
   handle('update-install', () => updater.install());

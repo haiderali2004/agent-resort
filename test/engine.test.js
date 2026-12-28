@@ -421,6 +421,40 @@ test('better agent hint: goes by job type, not name; needs the agent on the isla
   assert.throws(() => joinDrafts({ text: 'x'.repeat(15000), files: [] }, { text: 'y'.repeat(15000), files: [] }), /Nothing was moved/);
 });
 
+test('routines: blanks are found once each and filled exactly as typed', () => {
+  const { blanksOf, fillBlanks } = require('../src/main/routines'), fill = (text, o) => fillBlanks(text, new Map(Object.entries(o)));
+  const text = 'A post for a [business] in [City name]. Say [Business] twice. See [site](https://a.b), [] and [ ].';
+  assert.deepEqual(blanksOf(text), [{ key: 'business', label: 'business' }, { key: 'city name', label: 'City name' }]); assert.deepEqual(blanksOf('no blanks'), []);
+  assert.equal(fill(text, { business: ' bakery ', 'city name': 'Lahore' }), 'A post for a bakery in Lahore. Say bakery twice. See [site](https://a.b), [] and [ ].');
+  assert.equal(fill('[a] and [b]', { a: '[b] $& $1', b: 'two' }), '[b] $& $1 and two'); // an answer is never filled again
+  assert.throws(() => fill('[a] [b] [c]', { a: 'x', b: '  ' }), /Fill in: b, c\./); assert.throws(() => fill('[constructor]', {}), /Fill in: constructor/);
+  assert.throws(() => fill('[a]', { a: 'x'.repeat(20001) }), /too long/); assert.equal(fill('plain', {}), 'plain');
+});
+
+test('routines: save, edit and delete survive a restart, and nothing runs by itself', () => {
+  const { e, dir } = make(), form = { name: ' Weekly post ', agentId: 'posts', text: 'Write about [topic]', extra: 1 };
+  for (const bad of [{ name: ' ' }, { name: 'x'.repeat(61) }, { text: '' }, { text: 'x'.repeat(20001) }, { agentId: '' }, { agentId: 'nobody' }, { agentId: 'trading' }, { id: 'nope' }]) assert.throws(() => e.saveRoutine({ ...form, ...bad }));
+  assert.throws(() => e.saveRoutine(undefined)); assert.equal(e.routineList().length, 0);
+  const id = e.saveRoutine(form), other = e.saveRoutine({ ...form, name: 'Second' });
+  assert.throws(() => e.saveRoutine({ ...form, name: 'weekly POST' }), /already called/);
+  assert.equal(e.saveRoutine({ id, name: 'Weekly post', agentId: 'research', text: 'Look up [topic]' }), id);
+  const e2 = make(dir).e; assert.deepEqual(e2.snapshot().routines[0], { id, name: 'Weekly post', agentId: 'research', text: 'Look up [topic]' }); assert.equal(e2.routines.length, 2);
+  e2.deleteRoutine(id); assert.throws(() => e2.saveRoutine({ ...form, id }), /no longer there/);
+  const e3 = make(dir).e; assert.deepEqual(e3.routineList().map((r) => r.id), [other]); assert.equal(e3.tasks.length, 0);
+  for (let i = e3.routines.length; i < 50; i++) e3.saveRoutine({ ...form, name: `R${i}` }); assert.throws(() => e3.saveRoutine({ ...form, name: 'one more' }), /Delete one first/);
+});
+
+test('routines: kept when their agent is removed, and the starter follows the Instructor', () => {
+  const { e, dir } = make(), helper = e.addPreset('exams'), id = e.saveRoutine({ name: 'Quiz', agentId: helper, text: 'A quiz on [topic]' });
+  e.removeAgent(helper); const kept = make(dir).e; assert.equal(kept.routineList()[0].agentId, helper);
+  assert.throws(() => kept.saveRoutine({ id, name: 'Quiz', agentId: helper, text: 'x' }), /Pick an agent/); kept.saveRoutine({ id, name: 'Quiz', agentId: 'helper', text: 'x' }); assert.equal(kept.routineList()[0].agentId, 'helper');
+  const s = make(), boss = s.e.addPreset('boss'), starter = () => s.e.routineList().find((r) => r.id === 'starter');
+  assert.equal(starter().agentId, boss); assert.equal(starter().text, 'Ask the Prompt engineer to write a prompt for a [business] poster background, then give it to the Image maker to make as a Pinterest pin');
+  s.e.removeAgent(boss); assert.equal(starter(), undefined); const again = s.e.addPreset('boss'); assert.equal(starter().agentId, again);
+  s.e.saveRoutine({ ...starter(), name: 'My poster' }); assert.deepEqual(s.e.routineList().map((r) => r.name), ['My poster']); assert.deepEqual(make(s.dir).e.routineList().map((r) => r.name), ['My poster']);
+  const t = make(); t.e.addPreset('boss'); t.e.deleteRoutine('starter'); assert.equal(make(t.dir).e.routineList().length, 0);
+});
+
 test('one OK for publishing covers one time only, and the planner gets facts without its own tasks', async () => {
   const fs = require('fs'), os = require('os'), path = require('path'), { Engine } = require('../src/main/engine'), { islandFacts } = require('../src/main/island-facts');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'resort-once-')); let asked = 0;

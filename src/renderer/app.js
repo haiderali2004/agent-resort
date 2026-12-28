@@ -2,6 +2,7 @@ import { World } from './world.js';
 import { BINS } from '../main/file-kinds.js';
 import { betterAgent, joinDrafts } from '../main/better-agent.js';
 import { openBin, refresh, setupFiles } from './files.js';
+import { saveTask, setupRoutines } from './routines.js';
 
 const $ = (s) => document.querySelector(s);
 const el = (tag, props = {}, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids.filter((k) => k != null)); return n; };
@@ -143,7 +144,7 @@ function taskView(t) {
   if (t.mode === 'practice') meta.append(el('span', { textContent: 'Practice' }));
   else if (t.brain && t.brain.provider !== 'claude') meta.append(el('span', { textContent: 'Free model' }));
   meta.append(live ? el('button', { textContent: t.status === 'queued' ? 'Cancel' : 'Stop', onclick: act(() => window.resort.stop(t.id)) })
-    : t.status !== 'done' ? el('button', { textContent: 'Try again', onclick: act(() => window.resort.submit(t.agentId, t.prompt, t.attached || [])) }) : '');
+    : t.status !== 'done' ? el('button', { textContent: 'Try again', onclick: act(() => window.resort.submit(t.agentId, t.prompt, t.attached || [])) }) : el('button', { className: 'save-routine', textContent: 'Save as routine', onclick: () => saveTask(t) }));
   const box = el('article', { className: 'task' }, el('h3', { textContent: t.prompt }), t.attached?.length ? el('p', { className: 'with', textContent: `With ${t.attached.map(fileName).join(', ')}` }) : '', meta);
   const log = () => el('ul', { className: 'log' }, ...t.log.map((l) => el('li', { className: l.kind, textContent: l.text })));
   if (t.result) box.append(el('p', { className: 'result', textContent: t.result }));
@@ -357,6 +358,7 @@ async function start() {
   world = new World($('#island'), active());
   for (const s of world.signs) { const n = el('div', { className: 'sign', textContent: s.title }); signs.push([n, s]); $('#labels').append(n); }
   setupBins(); setupFiles();
+  setupRoutines({ el, state: () => state, reload: async () => { state = await window.resort.state(); draw(); }, show: arrived });
   selected = active()[0].id; world.select(selected, false); draw(true);
   window.resort.onState((s) => { state = s; draw(); });
 

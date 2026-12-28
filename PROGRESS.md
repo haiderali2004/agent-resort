@@ -19,6 +19,7 @@ Last updated: 2026-12-28
 - v0.3.2: Z.ai as a second free service, now Leo's default. Services live in `src/main/providers.js`
 - v0.4: add, edit and remove agents in the app (`src/main/custom.js`), six ready-made ones, room for 12
 - v0.4.1: five more ready-made agents: client finder, listing writer, clip planner, PC deal checker, exam maker
+- Saved routines (`routines.js` for blanks and checks, `renderer/routines.js` for the window): kept in `resort.json`, filled in, previewed, and sent only by the Send button. One starter, shown while the Instructor is on the island
 - "Better agent" hint under the task box (`better-agent.js`): word rules on this PC, no AI. Goes by job type (`preset` or built-in id), says nothing when unsure, and never holds up sending
 - v0.9: Island planner (`island-facts.js`, gets facts and a photo of the island) and App builder (`app-builder.js`: own copy of the source, fixed check and publish steps)
 - v0.8: file bins (`file-bins.js`, `file-kinds.js`, record in `files.json`), previews over `resort-file://` (`file-scheme.js`), panel (`renderer/files.js`), bins and pigeons (`renderer/delivery.js`)
@@ -76,6 +77,7 @@ Last updated: 2026-12-28
 - Work cut off by closing the app is never restarted by itself, because that would spend usage silently
 
 ## Known gaps
+- Routines: up to 50, never on a schedule, and attached files are not saved with them
 - Better agent hint: English only, reads the first 600 letters, and stays quiet for the Instructor, Log keeper, Island planner, App builder, Reporter and Prompt engineer
 - Bins: Word, Excel and PowerPoint files open in their own program, with no preview. A deleted file stays listed as "File not found"
 - Video editor: no links, joining, music or face tracking; clips up to 1 hour

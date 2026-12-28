@@ -10,6 +10,7 @@ const { isInside } = require('./inside');
 const { FileBins } = require('./file-bins');
 const { writeLog, addToIndex } = require('./log-keeper');
 const { MAX_CUSTOM, PRESETS, cleanDef, toAgent } = require('./custom');
+const { MAX_ROUTINES, STARTER, cleanRoutine } = require('./routines');
 
 const MAX_LOG = 300;
 const MAX_TASKS = 200;
@@ -84,6 +85,8 @@ class Engine extends EventEmitter {
     this.brains = {};
     this.notes = {};
     this.custom = [];
+    this.routines = [];
+    this.starterGone = false; // the starter routine was edited or deleted
     this.briefs = {}; // which version of its instructions each conversation has seen
     this.closed = false;
     this._load();
@@ -136,6 +139,8 @@ class Engine extends EventEmitter {
       this.notes = d.notes || {};
       this.briefs = d.briefs || {};
       this.custom = (d.custom || []).filter((c) => /^[a-z0-9-]{3,50}$/.test(c?.id)).flatMap((c) => { try { return [cleanDef(c, c.id)]; } catch { return []; } });
+      this.starterGone = d.starterGone === true;
+      this.routines = (Array.isArray(d.routines) ? d.routines : []).filter((r) => /^[0-9a-f-]{36}$/.test(r?.id)).flatMap((r) => { try { return [cleanRoutine(r, r.id)]; } catch { return []; } });
     } catch {
       // Keep the damaged file for inspection instead of overwriting it.
       try { fs.renameSync(this.dataFile, `${this.dataFile}.broken-${Date.now()}`); } catch {}
@@ -150,8 +155,8 @@ class Engine extends EventEmitter {
   save() {
     fs.mkdirSync(path.dirname(this.dataFile), { recursive: true });
     const tmp = this.dataFile + '.tmp';
-    const { settings, sessions, names, brains, notes, custom, briefs } = this;
-    fs.writeFileSync(tmp, JSON.stringify({ settings, sessions, names, brains, notes, custom, briefs, tasks: this.tasks }));
+    const { settings, sessions, names, brains, notes, custom, briefs, routines, starterGone } = this;
+    fs.writeFileSync(tmp, JSON.stringify({ settings, sessions, names, brains, notes, custom, briefs, routines, starterGone, tasks: this.tasks }));
     fs.renameSync(tmp, this.dataFile);
   }
 
@@ -168,6 +173,7 @@ class Engine extends EventEmitter {
       imagesReady: this.hasKey('cloudflare'),
       services: Object.entries(PROVIDERS).map(([id, p]) => ({ id, label: p.label, models: p.models, hasKey: this.hasKey(id) })),
       notes: this.notes,
+      routines: this.routineList(),
       workspace: this.workspace,
       stations: { ...this.stations },
       pickups: this.pickups,
@@ -271,6 +277,30 @@ class Engine extends EventEmitter {
 
   /** Standing notes go with every task this agent gets. They stay on this computer. */
   setNotes(agentId, text) { this.agent(agentId); this.notes[agentId] = String(text || '').trim().slice(0, 6000); this._changed(true); }
+
+  /** Saved routines, with the starter first while the Instructor is here. */
+  routineList() {
+    const lead = this.active().find((a) => a.lead);
+    return [...(lead && !this.starterGone ? [{ ...STARTER, agentId: lead.id }] : []), ...this.routines];
+  }
+
+  /** Save a new routine, or change the one with this id. Never starts a task. Returns its id. */
+  saveRoutine(form) {
+    const starter = form?.id === STARTER.id, i = this.routines.findIndex((r) => r.id === form?.id);
+    if (form?.id && !starter && i < 0) throw new Error('That routine is no longer there.');
+    const r = cleanRoutine(form, i < 0 ? randomUUID() : form.id);
+    if (!this.active().some((a) => a.id === r.agentId)) throw new Error('Pick an agent.');
+    if (this.routineList().some((x) => x.id !== form.id && x.name.toLowerCase() === r.name.toLowerCase())) throw new Error(`Another routine is already called ${r.name}.`);
+    if (i < 0 && this.routines.length >= MAX_ROUTINES) throw new Error(`You can save ${MAX_ROUTINES} routines. Delete one first.`);
+    if (i < 0) this.routines.push(r); else this.routines[i] = r;
+    if (starter) this.starterGone = true; // from now on it is the user's own
+    this._changed(true); return r.id;
+  }
+
+  deleteRoutine(id) {
+    if (id === STARTER.id) this.starterGone = true; else this.routines = this.routines.filter((r) => r.id !== id);
+    this._changed(true);
+  }
 
   /** The name of someone who is working now, if anyone. */
   busy() { const t = this.tasks.find((x) => ACTIVE.has(x.status)); return t ? this.agent(t.agentId).name : null; }
