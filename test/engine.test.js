@@ -378,6 +378,49 @@ test('showing files in the window: parts of files work, and nothing outside the 
   for (const u of ['web/..%2F..%2Fsecret.txt', 'web/..%5C..%5Csecret.txt', 'web/.transcripts/x', 'web/', 'web/none.txt']) assert.equal((await get(u)).status, 404, u);
 });
 
+test('better agent hint: clear requests find the right job type, and doubtful ones show nothing', () => {
+  const { betterAgent } = require('../src/main/better-agent'), { e } = make();
+  for (const p of ['images', 'editor', 'boss', 'ideas', 'builder', 'exams']) e.addPreset(p);
+  const by = (type) => e.active().find((a) => a.id === type || a.preset === type);
+  const ask = (text, from = 'helper', files = []) => { const r = betterAgent({ text, current: by(from), agents: e.active(), files }); return r?.newVideo ? 'new-video' : r ? r.to.preset || r.to.id : null; };
+  const cases = {
+    images: ['Make a picture of a red chair', 'a photo of a cat on a roof', 'Can you create an image for my website?', 'Draw a cat', 'please draw me a sunset', 'I need a thumbnail for my channel', 'Make an image for an Instagram post', 'Create a website image'],
+    editor: ['Cut this video into 3 parts', 'clip the best moments of my video', 'Caption this video', 'Add captions to my video for TikTok', 'trim C:\\films\\a.mp4 to 20 seconds', 'Make 3 clips from this recording'],
+    research: ['Research the best cafes in Lahore', 'Compare Canva and Figma', 'I want to compare phone plans', 'do some research on solar panels'],
+    web: ['Build a website for a salon', 'make me a landing page with pictures', 'I need a website', 'Update my website'],
+    posts: ['Write a post about our sale', 'Make 3 Instagram posts', 'write a caption for social media', 'Caption for Instagram', 'Write an Instagram caption for this video', 'Make an instagram post with a picture'],
+    'new-video': ['Create a video of a flying cat', 'make a 30 second video about my shop', 'Generate a video from scratch', 'I want an animation of a robot'],
+  };
+  for (const [want, texts] of Object.entries(cases)) for (const text of texts) assert.equal(ask(text), want, text);
+  const silent = ['', 'hello', 'picture', 'Write a poem', 'Cut the second paragraph', 'Draw a conclusion from this', 'How do I make a website?', 'Do not make a picture', 'Make the picture brighter', 'Write a prompt to make a picture', 'Write code that can create an image', 'Write a video script', 'Compare these two files',
+    'Research cafes and write a post about them', 'Write a blog post about tea', 'Where is the post office?', 'I want to sell my website', 'Make this video funnier', 'Edit the text about the movie', 'Find the best clips from this transcript of my video'];
+  for (const text of silent) assert.equal(ask(text), null, text);
+  // An attached video says what "trim" and "make a video" are about.
+  assert.equal(ask('Trim the first 10 seconds', 'helper', ['C:\\v\\a.MP4']), 'editor'); assert.equal(ask('Trim the first 10 seconds'), null); assert.equal(ask('Make a short video', 'helper', ['a.mp4']), null);
+  // Never for the agent that already does the job, the Instructor, or agents that talk about the others' work.
+  for (const [type, texts] of Object.entries(cases)) if (by(type)) for (const text of texts) assert.equal(ask(text, type), null, `${type}: ${text}`);
+  for (const text of Object.values(cases).flat()) for (const from of ['boss', 'builder']) assert.equal(ask(text, from), null, text);
+  assert.equal(ask('Compare Canva and Figma', 'ideas'), null);
+  // Slow patterns would delay typing.
+  const t = Date.now(); for (const w of ['make a ', 'and ', 'cut the ', 'a', 'please ']) ask(w.repeat(20000 / w.length)); assert.ok(Date.now() - t < 500);
+});
+
+test('better agent hint: goes by job type, not name; needs the agent on the island; moving loses nothing', () => {
+  const { betterAgent, joinDrafts } = require('../src/main/better-agent'), { e } = make();
+  const ask = (text, id) => betterAgent({ text, current: e.agent(id), agents: e.active() });
+  assert.equal(ask('Make a picture of a cat', 'helper'), null); // nobody here makes pictures
+  const id = named(e, 'images', 'Layla'); e.rename('posts', 'Picture person');
+  assert.equal(ask('Make a picture of a cat', 'helper').to.name, 'Layla');
+  assert.equal(ask('Leo, make a picture of a cat', 'helper'), null); assert.equal(ask('Free helper: make a picture of a cat', 'helper'), null);
+  assert.equal(ask('Make a picture of Leopards', 'helper').to.id, id); // "Leo" inside a longer word is not a name
+  const own = e.addAgent({ name: 'Sana (1+1', job: 'Website maker', role: 'You make small websites.', color: '#5fa8e0', hat: 'cap' });
+  assert.equal(ask('Build a website for a salon', own), null); assert.equal(ask('Make a picture of a cat', own).to.id, id);
+  assert.deepEqual(joinDrafts({ text: 'new', files: ['a', 'b'] }, { text: '', files: [] }), { text: 'new', files: ['a', 'b'] });
+  assert.deepEqual(joinDrafts({ text: 'new', files: ['a', 'b'] }, { text: 'old', files: ['b'] }), { text: 'old\n\nnew', files: ['b', 'a'] });
+  assert.throws(() => joinDrafts({ text: 'x', files: ['a'] }, { text: '', files: [...'0123456789'] }), /Nothing was moved/);
+  assert.throws(() => joinDrafts({ text: 'x'.repeat(15000), files: [] }, { text: 'y'.repeat(15000), files: [] }), /Nothing was moved/);
+});
+
 test('one OK for publishing covers one time only, and the planner gets facts without its own tasks', async () => {
   const fs = require('fs'), os = require('os'), path = require('path'), { Engine } = require('../src/main/engine'), { islandFacts } = require('../src/main/island-facts');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'resort-once-')); let asked = 0;

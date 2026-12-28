@@ -1,5 +1,6 @@
 import { World } from './world.js';
 import { BINS } from '../main/file-kinds.js';
+import { betterAgent, joinDrafts } from '../main/better-agent.js';
 import { openBin, refresh, setupFiles } from './files.js';
 
 const $ = (s) => document.querySelector(s);
@@ -14,7 +15,7 @@ async function loadFree() { if (freeModels || !state.services.find((s) => s.id =
 
 let attached = []; const clips = {};
 const fileName = (f) => f.split(/[\\/]/).pop();
-function drawAttached() { $('#attached').replaceChildren(...attached.map((f) => el('button', { type: 'button', textContent: `${fileName(f)}  ×`, title: `Remove ${f}`, onclick: () => { attached = attached.filter((x) => x !== f); drawAttached(); } }))); }
+function drawAttached() { $('#attached').replaceChildren(...attached.map((f) => el('button', { type: 'button', textContent: `${fileName(f)}  ×`, title: `Remove ${f}`, onclick: () => { attached = attached.filter((x) => x !== f); drawAttached(); drawFit(); } }))); }
 const thumbs = new Map();
 let toastTimer;
 function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('on'), 6000); }
@@ -44,6 +45,23 @@ function select(id, follow = true) {
   selected = id; $('#prompt').value = drafts[id] || '';
   world.select(id, follow); draw(true);
   $(`#crew [data-id="${id}"]`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+}
+
+const kept = new Set(); let fitKey = ''; // kept: agents whose current text stays with them
+/** The line under the task box when another agent suits the text better. It only advises; sending never waits for it. */
+function drawFit() {
+  const text = $('#prompt').value; if (!text.trim()) kept.delete(selected);
+  const fit = betterAgent({ text, current: agentOf(selected), agents: active(), files: attached }), to = kept.has(selected) ? null : fit?.to;
+  const key = to ? `${selected}|${to.id}|${to.name}` : fit?.newVideo ? 'video' : ''; if (key === fitKey) return; fitKey = key;
+  $('#fit').replaceChildren(...(to ? [el('p', { title: `${to.name}, ${to.job}` }, el('b', { textContent: to.name }), el('span', { textContent: 'is a better fit' })),
+    el('button', { type: 'button', id: 'fit-switch', textContent: 'Switch', onclick: act(() => moveTo(to.id)) }), el('button', { type: 'button', id: 'fit-keep', textContent: 'Keep', onclick: () => { kept.add(selected); drawFit(); $('#prompt').focus(); } })]
+    : key ? [el('p', { textContent: 'No agent can make a new video yet.' })] : []));
+}
+/** Take the text and files to another agent, without sending. */
+function moveTo(id) {
+  const box = $('#prompt'), both = joinDrafts({ text: box.value, files: attached }, { text: drafts[id] || '', files: clips[id] || [] });
+  drafts[id] = both.text; clips[id] = both.files; box.value = ''; attached = []; kept.delete(selected);
+  select(id); $('#ask-note').textContent = `Moved to ${agentOf(id).name}. Not sent yet.`; box.focus();
 }
 
 function dot(a) { const d = el('span', { className: 'dot', textContent: a.name[0] }); d.style.background = a.color; d.setAttribute('aria-hidden', 'true'); return d; }
@@ -238,7 +256,7 @@ function syncPeople() {
   if (!agentOf(selected)) { selected = now[0].id; $('#prompt').value = drafts[selected] || ''; world.select(selected, false); }
 }
 
-function draw(jump) { syncPeople(); drawTop(); drawCrew(); drawApprovals(); drawWho(); drawFeed(jump); for (const a of active()) world.go(a.id, state.stations[a.id]?.station || 'pool'); flyDrones(); flyPigeons(); refresh(state.bins.rev); }
+function draw(jump) { syncPeople(); drawTop(); drawCrew(); drawApprovals(); drawWho(); drawFit(); drawFeed(jump); for (const a of active()) world.go(a.id, state.stations[a.id]?.station || 'pool'); flyDrones(); flyPigeons(); refresh(state.bins.rev); }
 
 let lastDelivery = null; const onTheWay = {}, binTags = new Map(), calm = matchMedia('(prefers-reduced-motion: reduce)');
 /** The files are already on record. Each bin's number waits for the pigeon, and is simply right after a restart. */
@@ -349,7 +367,8 @@ async function start() {
   canvas.addEventListener('pointerleave', () => world.delivery.hover(null));
   new ResizeObserver(() => { world.resize(); world.render(); drawLabels(); }).observe($('#stage'));
 
-  $('#attach').onclick = act(async () => { const got = await window.resort.pickFiles(); attached = [...new Set([...attached, ...got])].slice(0, 10); drawAttached(); $('#prompt').focus(); });
+  $('#attach').onclick = act(async () => { const got = await window.resort.pickFiles(); attached = [...new Set([...attached, ...got])].slice(0, 10); drawAttached(); drawFit(); $('#prompt').focus(); });
+  $('#prompt').oninput = drawFit;
   $('#find').oninput = drawCrew;
   $('#find').onkeydown = (e) => { if (e.key === 'Enter') $('#crew button')?.click(); if (e.key === 'Escape') { e.target.value = ''; drawCrew(); } };
   $('#crew').addEventListener('wheel', (e) => { if (!e.deltaX) { $('#crew').scrollLeft += e.deltaY; e.preventDefault(); } }, { passive: false });
@@ -367,7 +386,7 @@ async function start() {
   });
   $('#ask').onsubmit = async (e) => {
     e.preventDefault(); const box = $('#prompt'), text = box.value.trim(); if (!text) { box.focus(); return; }
-    if (await act(() => window.resort.submit(selected, text, attached))()) { box.value = ''; attached = []; drawAttached(); $('#ask-note').textContent = ''; }
+    if (await act(() => window.resort.submit(selected, text, attached))()) { box.value = ''; attached = []; drawAttached(); $('#ask-note').textContent = ''; drawFit(); }
   };
   $('#prompt').onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); $('#ask').requestSubmit(); } };
   setInterval(() => { drawCrew(); for (const n of document.querySelectorAll('[data-live]')) { const t = state.tasks.find((x) => x.id === n.dataset.live); if (t) n.textContent = duration(t); } }, 1000);

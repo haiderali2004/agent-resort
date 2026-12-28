@@ -78,6 +78,9 @@ button:hover { background: #dbeeee; }
 .pics .film { position: relative; } .pics .film::after { content: ''; position: absolute; inset: 0; margin: auto; width: 46px; height: 46px; border-radius: 50%; background: #12343bd0; clip-path: circle(50%); } .pics .film::before { content: ''; position: absolute; z-index: 1; left: calc(50% + 2px); top: 50%; translate: -50% -50%; border: solid transparent; border-width: 10px 0 10px 16px; border-left-color: #fff; }
 #attached { display: flex; flex-wrap: wrap; gap: 6px; } #attached:empty { display: none; }
 #attached button { font-size: 13px; padding: 3px 11px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+#fit { display: flex; align-items: center; gap: 6px; font-size: 14px; } #fit:empty { display: none; }
+#fit p { flex: 1; min-width: 0; margin: 0; display: flex; gap: 4px; white-space: nowrap; } #fit b { overflow: hidden; text-overflow: ellipsis; }
+#fit button { font-size: 13px; padding: 3px 11px; }
 .with { margin: 6px 2px 0; font-size: 13px; color: var(--soft); overflow-wrap: anywhere; }
 .cf { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 8px; }
 .files { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
