@@ -1,7 +1,7 @@
 // The island. Knows places, paths and characters; knows nothing about tasks.
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import { Delivery, nearBins } from './delivery.js';
+import { Delivery, ITEMS, nearBins } from './delivery.js';
 import { PlaceEffects } from './place-effects.js';
 import { QueueKeeper, nearKeeper } from './queue-keeper.js';
 
@@ -16,6 +16,7 @@ export const PLACES = {
   engine:   { angle: deg(309), title: 'Engine room' },
   desk:     { angle: deg(348), title: 'Front desk' },
 };
+const BINS_R = 16.3, BINS_T = -7.8, BINS_FACE = Math.PI + 0.12; // where someone stands to look in the file bins; not a work place, so no sign or lights
 // Chairs in the order they fill up: 12 around the pool, then 12 on the front lawn looking out to sea.
 const SEATS = [
   ...[240, 270, 300, 210, 330, 180, 0, 150, 30, 120, 60, 90].map((d) => ({ a: deg(d), r: 8.6, turn: 0 })),
@@ -170,7 +171,7 @@ export class World {
       m.root.position.copy(polar(sit.a, sit.r)); m.root.rotation.y = faceCentre(sit.a) + sit.turn;
       this.people.set(a.id, p);
     }
-    p.m = m; p.look = a.color + a.hat; p.chair = fixed === 'corner' ? this._office(a.color) : fixed ? [] : this._lounger(p.sit, a.color);
+    this._unload(p); p.m = m; p.look = a.color + a.hat; p.chair = fixed === 'corner' ? this._office(a.color) : fixed ? [] : this._lounger(p.sit, a.color);
     if (fixed === 'corner') { m.root.position.copy(CORNER); m.root.rotation.y = CORNER_FACE; }
     this.scene.add(m.root);
   }
@@ -241,11 +242,12 @@ export class World {
   }
 
   /** For people who asked their computer for less motion. */
-  setStill(on) { this.effects.setStill(on); this.delivery.setStill(on); this.keeper.setStill(on); }
+  setStill(on) { this.still = on; if (on) for (const p of this.people.values()) this._unload(p); this.effects.setStill(on); this.delivery.setStill(on); this.keeper.setStill(on); }
 
   // Paths: slot -> side of the bench -> ring road -> side of the next bench -> slot.
   _inPath(p, place) {
     if (place === 'pool') { const { a, r } = p.sit; return [polar(a, RING), spot(a, r > RING ? RING + 1 : RING - 1, -1), spot(a, r, -1), polar(a, r)].map((v) => ({ v, k: 'in' })); }
+    if (place === 'bins') return [11.2, BINS_R + SLOTS[p.slot]].map((r) => ({ v: spot(PLACES.library.angle, r, BINS_T), k: 'in' }));
     const a = PLACES[place].angle, t = SLOTS[p.slot], side = -SIDE;
     return [{ v: spot(a, RING, side), k: 'in' }, { v: spot(a, DESK_R, side), k: 'in' }, { v: spot(a, DESK_R, t), k: 'in' }];
   }
@@ -257,7 +259,14 @@ export class World {
   }
 
   /** Send someone to a place. Safe to call every update, also mid-walk. */
-  go(id, place) { const f = this.people.get(id); if (f?.fixed) { f.mood = place; return; } const p = this.people.get(id); if (p && (place === 'pool' || PLACES[place])) p.target = place; }
+  go(id, place) { const f = this.people.get(id); if (f?.fixed) { f.mood = place; return; } const p = this.people.get(id); if (p && (place === 'pool' || place === 'bins' || PLACES[place])) p[p.load ? 'next' : 'target'] = place; }
+
+  /** Take a small file to the workshop, and only then go on to wherever the work is by now. */
+  carry(id, kind) {
+    const p = this.people.get(id); if (!p || p.fixed || this.still) return; this._unload(p);
+    p.load = ITEMS[kind](); p.load.position.set(0.74, 1.2, 0.34); /* at the side, so the body never hides it */ p.m.body.add(p.load); p.next = p.target; p.target = 'workshop'; p.dwell = 0;
+  }
+  _unload(p) { if (!p.load) return; p.load.removeFromParent(); p.load.traverse((o) => o.geometry?.dispose()); p.load = null; p.target = p.next; }
 
   _replan(p) {
     if (p.target === p.heading) return;
@@ -294,6 +303,7 @@ export class World {
   /** Stand between the pool and the character so buildings never hide their face. */
   _viewFrom(p) {
     if (p.fixed) return new THREE.Vector3(p.fixed === 'corner' ? -1.5 : 0, 5.2, p.fixed === 'corner' ? 12 : 11);
+    if (p.place === 'bins' && !p.path.length) return new THREE.Vector3(6.5, 5.2, 8.5);
     const a = p.path.length ? null : p.place === 'pool' ? p.sit.a : PLACES[p.place].angle;
     const v = a === null ? new THREE.Vector3(0, 0, 1) : new THREE.Vector3(-Math.cos(a), 0, -Math.sin(a) + 0.5).normalize();
     if (a !== null && p.place === 'pool' && p.sit.turn) v.set(Math.cos(a), 0, Math.sin(a)); // lawn chairs face the sea
@@ -370,8 +380,8 @@ export class World {
       }
       if (!p.path.length) { p.place = p.heading; p.visited = []; p.dwell = p.place === 'pool' ? 0 : 1.6; walking = false; }
     }
-    const place = walking ? null : p.place;
-    if (!walking) face = place === 'pool' ? faceCentre(p.sit.a) + p.sit.turn : faceCentre(PLACES[place].angle);
+    const place = walking ? null : p.place; if (place === 'workshop') this._unload(p);
+    if (!walking) face = place === 'pool' ? faceCentre(p.sit.a) + p.sit.turn : place === 'bins' ? BINS_FACE : faceCentre(PLACES[place].angle);
     if (face !== null) { let d = face - m.root.rotation.y; d = Math.atan2(Math.sin(d), Math.cos(d)); m.root.rotation.y += d * Math.min(1, dt * 10); }
 
     // Pose targets, eased so every change of activity blends.
@@ -383,6 +393,8 @@ export class World {
     else if (place === 'engine') { q.aL = -1.15 + Math.sin(s * 9) * 0.18; q.aR = -1.15 - Math.sin(s * 9) * 0.18; q.hx = 0.18; q.hy = Math.sin(s * 1.2) * 0.3; }
     else if (place === 'gazebo') { q.aR = -2.15; q.aRz = -0.42; q.aL = -0.7; q.aLz = 0.5; q.hx = -0.12; q.hy = Math.sin(s * 0.8) * 0.3; q.y = Math.sin(s * 2) * 0.015; }
     else if (place === 'desk') { q.aR = -2.9; q.aRz = 0.35 + Math.sin(s * 9) * 0.38; q.aL = -0.3; q.y = Math.abs(Math.sin(s * 4.5)) * 0.14; q.hy = Math.sin(s * 2) * 0.12; }
+    else if (place === 'bins') { q.bx = 0.22; q.hx = 0.3; q.aR = -1.5 + Math.sin(s * 5) * 0.25; q.aL = -1.3 - Math.sin(s * 5) * 0.25; q.hy = Math.sin(s * 1.4) * 0.2; }
+    if (p.load) { q.aL = q.aR = -1.2; q.aLz = 0.3; q.aRz = -0.3; }
     const k = Math.min(1, dt * 14), e = (o, key, v) => { o[key] += (v - o[key]) * k; };
     e(m.body.position, 'y', q.y); e(m.body.position, 'z', q.z); e(m.body.rotation, 'x', q.bx);
     e(m.armL.rotation, 'x', q.aL); e(m.armR.rotation, 'x', q.aR); e(m.armL.rotation, 'z', q.aLz); e(m.armR.rotation, 'z', q.aRz);

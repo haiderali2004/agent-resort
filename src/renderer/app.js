@@ -5,6 +5,7 @@ import { openBin, refresh, setupFiles } from './files.js';
 import { saveTask, setupRoutines } from './routines.js';
 import { openQueue, placeText, queueCards, refreshQueue, setupQueue } from './queue.js';
 import { waitingTasks } from '../main/queue.js';
+import { filesCard } from './use-files.js';
 import { openChanges, refreshChanges, setupChanges } from './changes.js';
 
 const $ = (s) => document.querySelector(s);
@@ -87,6 +88,7 @@ let approvalKey = '';
 function drawApprovals() {
   const cards = queueCards(), key = [...state.approvals.map((a) => a.id), ...cards.map((c) => c.key)].join('|'); if (key === approvalKey) return; approvalKey = key;
   $('#approvals').replaceChildren(...state.approvals.map((p) => {
+    if (p.ask?.files) return filesCard(p, el, act((d, picks) => window.resort.answer(p.id, d, picks)));
     const a = agentOf(p.agentId), command = /^(Bash|PowerShell)$/.test(p.tool);
     const say = (d) => act(async () => { await window.resort.answer(p.id, d); });
     const pretend = state.tasks.find((t) => t.id === p.taskId)?.mode === 'practice';
@@ -162,6 +164,7 @@ function taskView(t) {
     return b;
   })));
   if (t.files?.length) box.append(el('div', { className: 'files' }, ...t.files.map((f) => el('button', { textContent: f, title: 'Open this file', onclick: act(() => window.resort.openFile(t.agentId, f)) }))));
+  if (t.used?.length) box.append(el('p', { className: 'with', textContent: `Used from the bins: ${[...new Set(t.used.map((u) => u.name))].join(', ')}` }));
   if (live) box.append(log());
   else if (t.log.length) {
     const d = el('details', { open: openLogs.has(t.id) }, el('summary', { textContent: `What happened (${t.log.length} steps)` }), log());
@@ -267,7 +270,7 @@ function syncPeople() {
   if (!agentOf(selected)) { selected = now[0].id; $('#prompt').value = drafts[selected] || ''; world.select(selected, false); }
 }
 
-function draw(jump) { syncPeople(); drawTop(); drawCrew(); drawApprovals(); drawWho(); drawFit(); drawFeed(jump); for (const a of active()) world.go(a.id, state.stations[a.id]?.station || 'pool'); flyDrones(); flyPigeons(); refresh(state.bins.rev); drawQueue(); refreshChanges(); }
+function draw(jump) { syncPeople(); drawTop(); drawCrew(); drawApprovals(); drawWho(); drawFit(); drawFeed(jump); for (const a of active()) world.go(a.id, state.stations[a.id]?.station || 'pool'); carryFiles(); flyDrones(); flyPigeons(); refresh(state.bins.rev); drawQueue(); refreshChanges(); }
 
 let keepTag = null, said = '', noted = null; // noted: the task just sent, while the line under the box says where it stands
 function drawQueue() {
@@ -303,6 +306,14 @@ function setupBins() {
   world.setStill(calm.matches); calm.onchange = () => world.setStill(calm.matches);
 }
 const pickBin = act((id) => openBin(id));
+
+let lastCarry = null;
+/** The user approved files from the bins: the agent carries one to the workshop. */
+function carryFiles() {
+  const newest = state.carries.at(-1)?.n || 0;
+  if (lastCarry !== null) for (const c of state.carries) if (c.n > lastCarry) world.carry(c.agentId, c.bin);
+  lastCarry = newest;
+}
 
 let lastPickup = null;
 /** One flight for each log the app really saved since the last look. */

@@ -19,6 +19,7 @@ Last updated: 2026-12-29
 - v0.3.2: Z.ai as a second free service, now Leo's default. Services live in `src/main/providers.js`
 - v0.4: add, edit and remove agents in the app (`src/main/custom.js`), six ready-made ones, room for 12
 - v0.4.1: five more ready-made agents: client finder, listing writer, clip planner, PC deal checker, exam maker
+- Bin files in websites (`site-files.js` for search, the request and the copying; `renderer/use-files.js` for the question): only agents with `sites` in `agents.js` get `find_files` and `use_files`. `files.json` also keeps the copies, so they are never listed, and a short task title for new files
 - App changes (`app-changes.js` for the rules, `renderer/changes.js` for the panel): what became of each App builder task. `check_app` and `publish_app` in `agent-tools.js` report each step through `on.step`, and the engine keeps it in `resort.json`
 - Queue keeper: the user's side of the one queue in `engine.js` (order, hold, pause, restart, removed agent; shared rules in `queue.js`). Panel and questions in `renderer/queue.js`, the character, table, sign and slips in `renderer/queue-keeper.js`. He is not an agent: no model, no place in the queue, not on the roster
 - Work places light up while an agent stands there (`renderer/place-effects.js`; the timing and who counts as there are in `presence.js`). With fewer animations set they only have a steady light. The lights are glowing shapes, not real 3D lights, to stay cheap to draw
@@ -37,7 +38,7 @@ Last updated: 2026-12-29
 
 ## Tested
 - v0.3 packaged app on Linux: a full task through the real Claude Code program, update check, damaged and good downloads
-- `npm test`: 56 tests, of which the App builder's check runs the 45 in `engine.test.js`. Eight others of them drive the real Claude Code program against a fake local API
+- `npm test`: 63 tests, of which the App builder's check runs the 52 in `engine.test.js`. Eight others of them drive the real Claude Code program against a fake local API
 - The full app in Practice mode on Linux, checked with screenshots
 - The owner started v0.1 on Windows 10 with Node 26, and confirmed v0.3.2 works
 
@@ -81,10 +82,12 @@ Last updated: 2026-12-29
 - After a failed or stopped task the agent's waiting tasks pause until the user says Continue. The App builder pauses after every task that has another behind it
 - Jobs from the Instructor pass by hold and pause, because he is waiting for their answers. A restart cuts them off, as before
 - Waiting tasks are saved, so they do not hold up an app update. Running ones still do
-
+- Bin files: the agent sees codes, not paths. The list of ticks goes through the normal approvals with `once`, so no other OK covers it, and only files on the list can be answered. A file that changed after the user looked at it is not copied
+- A previewed page only reports which file a link points at (`LINKS` in `file-scheme.js`). The window shows a button and the user opens it, so the box around the page stays as it was
 - App changes never reads the agent's own words. "Installed" means the running version is the published one or newer. When the app closes while a version is being sent, the result is "Unknown"
 
 ## Known gaps
+- Bin files: not tried with a real model. Files on record from before have a task title only while their task is in the history. Agents the user made for websites do not get the two tools, only the built-in website type. The website agent can still ask to read a file elsewhere in the normal way
 - App changes: keeps the last 200 tasks. Tasks that have not started are only with the Queue keeper. Work left over from one task can go out with a later one; the panel then says that version "may include" it, because the record cannot prove it
 - The test copy's picture sometimes hangs until its two minutes are up, and the same clicks then work on a retry. The cause is not found
 - Queue keeper: at most 10 slips on the table (the sign has the full number). Slips, sign and "number 2" leave out Instructor jobs. Files can not be changed on a waiting task, only its text. Waiting tasks keep the brain and the Practice or Live mode they were sent with

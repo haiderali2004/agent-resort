@@ -615,6 +615,98 @@ test('app changes: Unknown when there is no record, and after a restart nothing 
   assert.ok(newer('0.10.0', '0.9.9')); assert.ok(!newer('0.9.0', '0.9.0')); assert.ok(!newer('x', '0.1.0'));
 });
 
+/** The website agent with its real find_files and use_files tools, and files that other agents made earlier. */
+const siteAt = (put = {}) => {
+  const { agentTools } = require('../src/main/agent-tools'), dir = fs.mkdtempSync(path.join(os.tmpdir(), 'resort-site-')), w = path.join(dir, 'w'); let play;
+  const write = (f, text = f) => { fs.mkdirSync(path.dirname(path.join(w, f)), { recursive: true }); fs.writeFileSync(path.join(w, f), text); }; for (const [f, t] of Object.entries(put)) write(f, t);
+  const open = () => make(dir, async (o) => {
+    const tools = agentTools({ ...o, tool: (name, _about, _shape, fn) => ({ name, fn }), signal: o.controller.signal }), use = async (name, a = {}) => (await tools.find((t) => t.name === name).fn(a)).content[0].text;
+    const code = async (name) => new RegExp(`\\[([0-9a-f]{8})\\] ${name.replace(/\./g, '\\.')} `).exec(await use('find_files', { text: name }))?.[1];
+    const want = async (folder, ...names) => use('use_files', { folder, files: await Promise.all(names.map(async (n) => ({ code: await code(n), why: `For ${n}` }))) });
+    await play({ ...o, use, code, want, names: tools.map((t) => t.name) }); return { text: 'ok' };
+  }).e;
+  const s = { dir, w, write, e: open(), again: () => { s.e.close(); s.e = open(); return s.e; }, read: (f) => fs.readFileSync(path.join(w, f), 'utf8'), has: (f) => fs.existsSync(path.join(w, f)) };
+  s.ask = async () => { await until(() => s.e.approvals.size === 1); return [...s.e.approvals.values()][0]; };
+  s.pick = async (...names) => { const a = await s.ask(); s.e.answer(a.id, names.length ? 'allow' : 'deny', a.ask.files.filter((f) => names.includes(f.name)).map((f) => f.key)); return a; };
+  s.run = async (fn, answers = async () => {}, id = 'web') => { play = fn; const t = task(s.e, s.e.submit(id, 'Build a site')); await answers(); await until(() => t.endedAt); assert.equal(t.status, 'done', t.error); return t; };
+  return s;
+};
+
+test('bin files: search gives names and facts, never paths or contents, skips deleted files, and is only for the website agent', async () => {
+  const s = siteAt({ 'posts/launch/hero.png': 'SECRET PIXELS', 'research/menu.pdf': 'SECRET WORDS', 'research/gone.png': 'x' }); let out;
+  s.e.bins.record({ id: 'posts', name: 'Rio' }, []); s.write('posts/new.png', 'n'); s.e.bins.record(s.e.agent('posts'), ['new.png'], { title: 'Pictures for the tea shop' }); fs.unlinkSync(path.join(s.w, 'research/gone.png')); s.e.rename('posts', 'Omar');
+  await s.run(async ({ use }) => { out = [await use('find_files'), await use('find_files', { type: 'documents' }), await use('find_files', { text: 'tea shop' }), await use('find_files', { text: 'gone' }), await use('find_files', { text: 'zebra' })]; });
+  assert.match(out[0], /^\[[0-9a-f]{8}\] hero\.png \| picture \| 13 bytes \| \d+ \w+ \d{4} \| made by Omar$/m); assert.equal(out[0].split('\n').length, 3); for (const t of out) assert.doesNotMatch(t, /SECRET|launch|posts\/|gone|[\\/]/);
+  assert.match(out[1], /^\[\w+\] menu\.pdf \| document/); assert.match(out[2], /new\.png .*task: Pictures for the tea shop$/); assert.match(out[3], /No file/); assert.match(out[4], /No file/); assert.equal(s.e.approvals.size, 0);
+  s.e.rename('web', 'Somebody else'); const seen = {}; for (const id of ['web', 'posts', s.e.addAgent({ name: 'Zara', job: 'Website builder', role: 'You make small websites.', color: '#5fa8e0', hat: 'cap' })]) await s.run(async ({ names }) => { seen[id] = names.includes('find_files') && names.includes('use_files'); }, undefined, id);
+  assert.deepEqual(Object.values(seen), [true, false, false]); s.e.close();
+});
+
+test('bin files: approve, untick, and the copies are not listed again, also after a restart', async () => {
+  const s = siteAt({ 'posts/Hero Bild!.PNG': 'a', 'research/menu.pdf': 'b', 'helper/clip.mp4': 'c' }); let said, twice;
+  const counts = s.e.bins.counts(), before = ['posts/Hero Bild!.PNG', 'research/menu.pdf', 'helper/clip.mp4'].map((f) => [f, s.read(f), fs.statSync(path.join(s.w, f)).mtimeMs]);
+  const t = await s.run(async ({ want, on, cwd }) => {
+    fs.mkdirSync(path.join(cwd, 'cafe')); fs.writeFileSync(path.join(cwd, 'cafe/index.html'), '<p>'); said = await want('cafe', 'Hero Bild!.PNG', 'menu.pdf', 'clip.mp4'); twice = await want('cafe', 'menu.pdf', 'Hero Bild!.PNG');
+  }, async () => {
+    const a = await s.ask(); assert.equal(s.e.stations.web.station, 'desk'); assert.equal(s.has('web/cafe/assets'), false); assert.deepEqual(a.ask.files.map((f) => [f.name, f.type, f.size, f.why, f.heavy]), [['Hero Bild!.PNG', 'picture', 1, 'For Hero Bild!.PNG', false], ['menu.pdf', 'document', 1, 'For menu.pdf', false], ['clip.mp4', 'video', 1, 'For clip.mp4', false]]);
+    s.e.answer(a.id, 'allow', [a.ask.files[0].key, a.ask.files[2].key, 'made-up', '../../d.json']); await until(() => s.e.carries.length);
+  });
+  assert.deepEqual(fs.readdirSync(path.join(s.w, 'web/cafe/assets')).sort(), ['clip.mp4', 'hero-bild.png']); assert.equal(s.read('web/cafe/assets/hero-bild.png'), 'a');
+  assert.match(said, /<img src="assets\/hero-bild\.png" alt=/); assert.match(said, /<video src="assets\/clip\.mp4" controls/); assert.doesNotMatch(said, /autoplay/); assert.match(said, /said no to: menu\.pdf/);
+  assert.match(twice, /said no to: menu\.pdf/); assert.match(twice, /assets\/hero-bild\.png/); // neither is asked again
+  assert.deepEqual(t.used.map((u) => u.name), ['Hero Bild!.PNG', 'clip.mp4']); assert.deepEqual(t.files.map((f) => f.split(path.sep).join('/')), ['cafe/index.html']); assert.deepEqual(s.e.carries, [{ n: 1, agentId: 'web', bin: 'pictures' }]);
+  for (const [f, text, at] of before) { assert.equal(s.read(f), text); assert.equal(fs.statSync(path.join(s.w, f)).mtimeMs, at); }
+  assert.deepEqual(s.e.bins.counts(), { ...counts, websites: 1 }); assert.deepEqual(s.again().bins.counts(), { ...counts, websites: 1 }); s.e.close();
+});
+
+test('bin files: Use none copies nothing and is not asked again in that task, and no other OK covers it', async () => {
+  const s = siteAt({ 'posts/a.png': 'a' }), said = [];
+  const t = await s.run(async ({ want, on }) => { await on.approve('Bash', { command: 'x' }, 'x'); said.push(await want('site', 'a.png'), await want('site', 'a.png'), await want('other', 'a.png')); }, async () => { s.e.answer((await s.ask()).id, 'allow-task'); const a = await s.ask(); assert.equal(a.tool, 'use-bin-files'); await s.pick(); });
+  for (const x of said) assert.match(x, /said no to: a\.png\. Go on without/); assert.equal(s.has('web/site'), false); assert.equal(t.used, undefined); assert.equal(s.e.carries.length, 0);
+  // A new task may ask again, and even "for this task" covers one list only. A yes without ticks is a no.
+  s.write('posts/b.png', 'b'); s.e.bins.record(s.e.agent('posts'), ['b.png']);
+  await s.run(async ({ want }) => { await want('site', 'a.png'); said.push(await want('site', 'b.png')); }, async () => { let a = await s.ask(); s.e.answer(a.id, 'allow-task', [a.ask.files[0].key]); await until(() => s.e.approvals.size === 1 && ![...s.e.approvals.keys()].includes(a.id)); a = await s.ask(); s.e.answer(a.id, 'allow'); });
+  assert.match(said[3], /said no to: b\.png/); assert.deepEqual(fs.readdirSync(path.join(s.w, 'web/site/assets')), ['a.png']); s.e.close();
+});
+
+test('bin files: the same name never replaces another file, and names are made safe', async () => {
+  const { safeName } = require('../src/main/site-files'), doc = { one: 'document' }, n = (x) => { const r = safeName(x, doc); return r.stem + r.ext; };
+  assert.deepEqual(['Über uns (1).PDF', 'قائمة.pdf', 'CON.txt', '..%2F..x.pdf', 'a"><script>.pdf', 'no ending'].map(n), ['uber-uns-1.pdf', 'document.pdf', 'file-con.txt', '2f-x.pdf', 'a-script.pdf', 'no-ending']);
+  const s = siteAt({ 'posts/logo.png': 'one', 'research/logo.png': 'two', 'helper/x/logo.png': 'three', 'web/site/assets/logo.png': 'mine' }); let said;
+  await s.run(async ({ use }) => { const codes = [...(await use('find_files', { text: 'logo.png' })).matchAll(/\[(\w{8})\].*made by (\w+)/g)].filter((m) => m[2] !== 'Zara').map((m) => m[1]); assert.equal(codes.length, 3); said = await use('use_files', { folder: 'site', files: [...codes, codes[0]].map((code) => ({ code, why: 'logo' })) }); }, () => s.pick('logo.png'));
+  assert.equal(s.read('web/site/assets/logo.png'), 'mine'); assert.deepEqual(['-2', '-3', '-4'].map((x) => s.read(`web/site/assets/logo${x}.png`)).sort(), ['one', 'three', 'two']); assert.equal((said.match(/<img/g) || []).length, 3);
+  await s.run(async ({ use, want }) => { said = await want('site', 'logo.png'); }, () => s.pick('logo.png')); assert.equal(fs.readdirSync(path.join(s.w, 'web/site/assets')).length, 4); s.e.close(); // the same file again is not copied twice
+});
+
+test('bin files: only files in the bins, only into the website, and only as the user saw them', async () => {
+  const s = siteAt({ 'posts/a.png': 'a', 'posts/b.png': 'b', 'posts/c.png': 'c' }), out = []; fs.writeFileSync(path.join(s.dir, 'secret.png'), 's');
+  s.e.bins.items.set('posts/../../secret.png', { agentId: 'posts', rel: '../../secret.png', name: 'Rio', at: 1, size: 1 }); // a record that was tampered with
+  await s.run(async ({ use, code }) => {
+    out.push(await use('find_files', { text: 'secret' })); const evil = require('crypto').createHash('sha256').update('posts/../../secret.png').digest('hex').slice(0, 8), a = await code('a.png');
+    for (const c of [evil, path.join(s.dir, 'secret.png'), '../../secret.png', 'posts/a.png', '']) out.push(await use('use_files', { folder: 'site', files: [{ code: c, why: 'why' }] }));
+    for (const folder of ['..', '../posts', s.dir, '.claude', 'site/.git/x']) out.push(await use('use_files', { folder, files: [{ code: a, why: 'why' }] }));
+  });
+  assert.match(out[0], /No file/); for (const x of out.slice(1, 6)) assert.match(x, /^Not in the bins any more/); for (const x of out.slice(6)) assert.match(x, /must be inside your own folder/); assert.equal(s.has('web/site'), false); assert.equal(s.has('posts/assets'), false);
+  // Changed or deleted while the question was open.
+  await s.run(async ({ want }) => { out.push(await want('site', 'a.png', 'b.png', 'c.png')); }, async () => { await s.ask(); s.write('posts/a.png', 'swapped'); fs.unlinkSync(path.join(s.w, 'posts/b.png')); await s.pick('a.png', 'b.png', 'c.png'); });
+  assert.deepEqual(fs.readdirSync(path.join(s.w, 'web/site/assets')), ['c.png']); assert.match(out.at(-1), /a\.png \(it changed/); s.e.close();
+});
+
+test('bin files: warnings for large files, and for documents on a free model', async () => {
+  const s = siteAt({ 'posts/big.png': '', 'posts/fine.png': '', 'posts/big.mp4': '', 'posts/fine.mp4': '', 'posts/menu.pdf': 'm' }), size = (f, n) => fs.truncateSync(path.join(s.w, 'posts', f), n);
+  size('big.png', 2000001); size('fine.png', 2000000); size('big.mp4', 25000001); size('fine.mp4', 25000000); let said, a; const all = ['big.png', 'fine.png', 'big.mp4', 'fine.mp4', 'menu.pdf'];
+  await s.run(async ({ want }) => { said = await want('site', ...all); }, async () => { a = await s.pick('big.png'); }); assert.deepEqual(a.ask.files.map((f) => f.heavy), [true, false, true, false, false]); assert.equal(a.ask.warn, ''); assert.match(said, /big\.png.*2\.0 MB, slow to load/);
+  s.e.setBrain('web', { provider: 'zai', model: 'glm-4.7-flash' });
+  await s.run(async ({ want }) => { await want('site', 'menu.pdf'); await want('site', 'fine.png'); }, async () => { a = await s.pick(); assert.match(a.ask.warn, /free model.*may keep any document text/); await until(() => [...s.e.approvals.keys()].some((k) => k !== a.id)); assert.equal((await s.pick()).ask.warn, ''); }); s.e.close();
+});
+
+test('website preview: pictures and videos beside a page are served, links are reported, and it stays boxed in', async () => {
+  const { serve } = require('../src/main/file-scheme'), s = siteAt({ 'web/site/index.html': '<img src="assets/a.png">', 'web/site/assets/a.png': 'pic', 'web/site/assets/v.mp4': '0123456789' });
+  const get = (u, headers) => serve(new Request(`http://web/${u}`, { headers }), { workspace: s.w, small: async () => null }), page = await get('site/index.html'), html = await page.text();
+  assert.equal(page.headers.get('content-security-policy'), 'sandbox allow-scripts; connect-src https: wss: data: blob:'); assert.equal(Number(page.headers.get('content-length')), html.length); assert.ok(html.startsWith('<img src="assets/a.png">')); assert.match(html, /postMessage\(\{resortLink/); assert.equal(s.read('web/site/index.html'), '<img src="assets/a.png">');
+  assert.equal((await get('site/assets/a.png')).headers.get('content-type'), 'image/png'); const v = await get('site/assets/v.mp4', { range: 'bytes=0-3' }); assert.deepEqual([v.status, v.headers.get('content-type'), await v.text()], [206, 'video/mp4', '0123']); s.e.close();
+});
+
 test('one OK for publishing covers one time only, and the planner gets facts without its own tasks', async () => {
   const fs = require('fs'), os = require('os'), path = require('path'), { Engine } = require('../src/main/engine'), { islandFacts } = require('../src/main/island-facts');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'resort-once-')); let asked = 0;

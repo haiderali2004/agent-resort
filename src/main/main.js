@@ -156,7 +156,7 @@ app.whenReady().then(() => {
     return engine.submit(agentId, prompt, attached, hold === true);
   });
   handle('stop', (taskId) => engine.stop(taskId));
-  handle('answer', (id, decision) => engine.answer(id, decision));
+  handle('answer', (id, decision, picks) => engine.answer(id, decision, picks));
   handle('settings', (patch) => engine.setSettings(patch || {}));
   handle('rename', (agentId, name) => engine.rename(agentId, name));
   handle('add-agent', (form, brain) => engine.addAgent(form, brain));

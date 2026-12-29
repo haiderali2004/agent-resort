@@ -11,7 +11,7 @@ contextBridge.exposeInMainWorld('resort', {
   queue: (what, ...args) => call('queue', what, ...args),
   pickFiles: () => call('pick-files'),
   stop: (taskId) => call('stop', taskId),
-  answer: (id, decision) => call('answer', id, decision),
+  answer: (id, decision, picks) => call('answer', id, decision, picks),
   settings: (patch) => call('settings', patch),
   rename: (agentId, name) => call('rename', agentId, name),
   notes: (agentId, text) => call('notes', agentId, text),

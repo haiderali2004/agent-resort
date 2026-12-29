@@ -2,6 +2,7 @@
 // Only pictures of the record: app.js decides what was made, this shows it arriving.
 import * as THREE from 'three';
 import { BINS } from '../main/file-kinds.js';
+import { agentsAt } from '../main/presence.js';
 import { mesh, box, cyl, group, spot, PLACES } from './world.js';
 
 const T = -6, GAP = 1.44; // a row along the library's left wall, clear of its path
@@ -19,7 +20,7 @@ function iconFace(bin) {
   return new THREE.Mesh(new THREE.PlaneGeometry(0.8, 0.8), new THREE.MeshBasicMaterial({ map, transparent: true, toneMapped: false }));
 }
 
-const ITEMS = {
+export const ITEMS = {
   pictures: () => group(box(0.56, 0.48, 0.05, '#ffffff', 0, 0, 0), box(0.44, 0.34, 0.06, '#6cc3ea', 0, 0.02, 0.005), box(0.44, 0.12, 0.07, '#5fb866', 0, -0.09, 0.005)),
   videos: () => { const g = group(box(0.74, 0.42, 0.05, '#26343c', 0, 0, 0), box(0.42, 0.24, 0.06, '#b9a9ff', 0, 0, 0.005)); for (const x of [-0.3, 0.3]) for (const y of [-0.12, 0, 0.12]) g.add(box(0.07, 0.07, 0.06, '#ffffff', x, y, 0.005)); return g; },
   audio: () => { const g = group(box(0.07, 0.5, 0.07, '#12343b', -0.1, 0.05, 0), box(0.07, 0.5, 0.07, '#12343b', 0.24, 0.1, 0), box(0.41, 0.12, 0.07, '#12343b', 0.07, 0.32, 0)); for (const [x, y] of [[-0.19, -0.2], [0.15, -0.15]]) { const n = mesh(new THREE.SphereGeometry(0.13, 12, 8), '#f5b82e', x, y, 0, soft); n.scale.y = 0.75; g.add(n); } return g; },
@@ -107,8 +108,10 @@ export class Delivery {
       f.item.position.lerpVectors(f.from, v.copy(f.bin.at).setY(0.9), k * k); f.item.rotation.y += dt * 5; f.item.scale.setScalar(f.size * (1 - 0.45 * k));
       if (k === 1) { this.world.scene.remove(f.item); this._free(f.item); this.falling.splice(this.falling.indexOf(f), 1); f.bin.bump = 0; for (const x of f.files) this.onArrive(x); }
     }
+    // Someone looking for a file has the lid in front of them open.
+    const looking = this.still ? [] : agentsAt(this.world.people.values(), 'bins').map((p) => { const at = p.m.root.position; return this.bins.reduce((a, b) => (at.distanceTo(b.at) < at.distanceTo(a.at) ? b : a)); });
     for (const b of this.bins) {
-      const want = b.open; b.open = this.birds.some((p) => p.job?.leg === 'in' && p.job.stops[0] === b.id && p.g.position.distanceTo(b.at) < 6) ? 1 : 0;
+      const want = b.open; b.open = looking.includes(b) || this.birds.some((p) => p.job?.leg === 'in' && p.job.stops[0] === b.id && p.g.position.distanceTo(b.at) < 6) ? 1 : 0;
       b.lid.rotation.x += (-(Math.max(want, b.open) * 1.75 + (b.hot ? 0.28 : 0)) - b.lid.rotation.x) * Math.min(1, dt * 9);
       b.bump += dt; const q = this.still ? 0 : Math.exp(-b.bump * 5) * Math.sin(b.bump * 22) * 0.2; b.can.scale.set(1 + q, 1 - q, 1 + q);
     }

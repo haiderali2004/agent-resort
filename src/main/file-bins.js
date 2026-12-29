@@ -8,9 +8,11 @@ const { isInside } = require('./inside');
 class FileBins {
   constructor({ file, workspace }) {
     this.file = file; this.workspace = workspace; this.rev = 0;
-    this.items = new Map(); // "agent/path" -> { agentId, rel, name, at, size }
+    this.items = new Map(); // "agent/path" -> { agentId, rel, name, at, size, title }
+    this.copies = new Set(); // "agent/path" of files copied out of the bins into a website, never listed again
     try {
-      for (const r of JSON.parse(fs.readFileSync(file, 'utf8')).files) if (typeof r?.agentId === 'string' && typeof r.rel === 'string') this.items.set(`${r.agentId}/${r.rel}`, r);
+      const saved = JSON.parse(fs.readFileSync(file, 'utf8')); for (const c of Array.isArray(saved.copies) ? saved.copies : []) if (typeof c === 'string') this.copies.add(c);
+      for (const r of saved.files) if (typeof r?.agentId === 'string' && typeof r.rel === 'string') this.items.set(`${r.agentId}/${r.rel}`, r);
     } catch (e) {
       if (e.code !== 'ENOENT') try { fs.renameSync(file, `${file}.broken-${Date.now()}`); } catch { /* the folders are read again below */ }
     }
@@ -19,20 +21,22 @@ class FileBins {
   _save() {
     this.rev++; this._counts = null;
     fs.mkdirSync(path.dirname(this.file), { recursive: true });
-    fs.writeFileSync(`${this.file}.tmp`, JSON.stringify({ files: [...this.items.values()] }));
+    fs.writeFileSync(`${this.file}.tmp`, JSON.stringify({ files: [...this.items.values()], copies: [...this.copies] }));
     fs.renameSync(`${this.file}.tmp`, this.file);
   }
 
-  /** Save files an agent made. Returns the ones that are new or changed, so telling it twice changes nothing. */
-  record(agent, files, { onlyNew = false } = {}) {
+  addCopy(id) { this.copies.add(id); this._save(); }
+
+  /** Save files an agent made, with a short title of the task. Returns the ones that are new or changed, so telling it twice changes nothing. */
+  record(agent, files, { onlyNew = false, title = '' } = {}) {
     const out = [];
     for (const f of files) {
       const rel = f.split(path.sep).join('/'), id = `${agent.id}/${rel}`, old = this.items.get(id);
-      if (old && onlyNew) continue;
+      if ((old && onlyNew) || this.copies.has(id)) continue;
       let st; try { st = fs.statSync(path.join(this.workspace, agent.id, f)); } catch { continue; }
       const at = Math.round(st.mtimeMs);
       if (old && old.at === at && old.size === st.size) continue;
-      this.items.set(id, { agentId: agent.id, rel, name: agent.name, at, size: st.size });
+      this.items.set(id, { agentId: agent.id, rel, name: agent.name, at, size: st.size, ...(title && { title }) });
       out.push({ id, bin: binOf(rel), isNew: !old });
     }
     if (out.length) this._save();

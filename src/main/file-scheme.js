@@ -12,6 +12,9 @@ const TYPES = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: '
   html: 'text/html; charset=utf-8', htm: 'text/html; charset=utf-8', css: 'text/css; charset=utf-8', js: 'text/javascript; charset=utf-8', mjs: 'text/javascript; charset=utf-8', json: 'application/json', pdf: 'application/pdf', woff: 'font/woff', woff2: 'font/woff2', ttf: 'font/ttf', otf: 'font/otf' };
 const SHARED = new Set(['js', 'mjs', 'woff', 'woff2', 'ttf', 'otf']); // a page may load these; it cannot read anything else
 
+// A previewed page may not download or open anything. This only tells the window which file a link points at, and the user decides there.
+const LINKS = Buffer.from(`\n<script>addEventListener('click',function(e){var a=e.target.closest&&e.target.closest('a[href]');if(!a||typeof a.href!=='string'||e.defaultPrevented)return;var u=new URL(a.href,document.baseURI);if(u.protocol!=='${SCHEME}:'||!/\\.[a-z0-9]+$/i.test(u.pathname)||/\\.html?$/i.test(u.pathname))return;e.preventDefault();parent.postMessage({resortLink:u.href},'*')})</script>\n`);
+
 /** Answer one request. `small` makes a thumbnail (a JPEG buffer) or returns null. */
 async function serve(request, { workspace, small }) {
   const no = (status) => new Response(null, { status });
@@ -24,7 +27,11 @@ async function serve(request, { workspace, small }) {
     if (u.searchParams.has('small')) { const jpg = await small(full); return jpg ? new Response(jpg, { headers: { 'content-type': 'image/jpeg' } }) : no(204); }
     const ext = extOf(full), headers = { 'content-type': TYPES[ext] || 'application/octet-stream', 'accept-ranges': 'bytes', 'cache-control': 'no-cache', 'x-content-type-options': 'nosniff' };
     if (SHARED.has(ext)) headers['access-control-allow-origin'] = '*';
-    if (/^html?$/.test(ext)) headers['content-security-policy'] = 'sandbox allow-scripts; connect-src https: wss: data: blob:'; // its scripts cannot read files on this computer
+    if (/^html?$/.test(ext)) {
+      headers['content-security-policy'] = 'sandbox allow-scripts; connect-src https: wss: data: blob:'; // its scripts cannot read files on this computer
+      const page = Buffer.concat([await fs.promises.readFile(full), LINKS]); delete headers['accept-ranges']; headers['content-length'] = String(page.length);
+      return new Response(request.method === 'HEAD' ? null : page, { headers });
+    }
     let start = 0, end = st.size - 1, status = 200;
     const m = /^bytes=(\d*)-(\d*)$/.exec(request.headers.get('range') || '');
     if (m && (m[1] || m[2])) {

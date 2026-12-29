@@ -43,6 +43,7 @@ Leo works on a free model instead of your Claude account.
 | Pool | free, or waiting for a turn |
 | Thinking spot | thinking |
 | Library | reading files or the web |
+| File bins | looking for a file to use in a website |
 | Workshop | writing files |
 | Engine room | running a command |
 | Front desk | waiting for your OK |
@@ -51,6 +52,7 @@ Leo works on a free model instead of your Claude account.
 
 - Read and change files inside their own folder: `Documents/Agent Resort/<agent>`
 - Search and read the web
+- The website agent: see the names of files in the bins (not what is in them)
 
 Commands, and files anywhere else, always need your OK. A command you allow runs with your own Windows
 permissions, so read it first. "Allow all commands for this task" skips that check until the task ends.
@@ -116,6 +118,17 @@ Every file your agents make also shows in one of six bins beside the library: Pi
 - The bins only point at the files in each agent's folder. Nothing is moved, copied or deleted.
 - A file is on record as soon as its task ends. The pigeon only shows it arriving.
 - If your computer is set to show fewer animations, the pigeons sit on the library roof and files go straight in.
+
+### Files from the bins in your websites
+
+The website agent (Zara, whatever you rename her to) can use files your agents made earlier. Mention one, such as "use the coffee shop picture", or ask for a site that needs pictures, video or documents.
+
+- Before anything is copied you get one list with previews, names, sizes and why each file is wanted. Untick what you do not want, then press **Use these** or **Use none**. "Allow all" never skips this.
+- Files you refuse are not asked for again in that task.
+- Your files are copied into the `assets` folder of the website. The originals stay as they are, a different file is never replaced, and the copies are not listed in the bins again.
+- Documents carry a note that they may hold private information. On a free model, the service may keep any document text the agent reads.
+- You are warned about pictures over 2 MB and videos over 25 MB.
+- In the preview, a link to a file shows an **Open file** button, because a previewed page may not open anything by itself.
 
 ## Improving the app from inside
 

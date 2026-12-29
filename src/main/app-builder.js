@@ -8,7 +8,7 @@ const { spawn } = require('child_process');
 const { createHash } = require('crypto');
 
 // Changes here can weaken approvals, keys, updates or file limits, so the user is told before anything goes out.
-const SAFETY = /^(src\/main\/(engine|claude-runner|agent-tools|app-builder|inside|key-store|providers|main|preload|updater|find-claude|file-scheme|pdf)\.js|src\/renderer\/index\.html|package(-lock)?\.json)$/;
+const SAFETY = /^(src\/main\/(engine|claude-runner|agent-tools|app-builder|inside|key-store|providers|main|preload|updater|find-claude|file-scheme|site-files|pdf)\.js|src\/renderer\/index\.html|package(-lock)?\.json)$/;
 const SECRET = /sk-ant-[\w-]{20}|sk-or-[\w-]{20}|gh[pousr]_\w{30}|github_pat_\w{30}|AKIA[0-9A-Z]{16}|AIza[\w-]{30}|-----BEGIN [A-Z ]*PRIVATE KEY/;
 
 function onPath(name, { env = process.env, platform = process.platform, exists = fs.existsSync } = {}) {

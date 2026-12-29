@@ -8,8 +8,8 @@ export function icon(id, size = 24) {
   s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('width', size); s.setAttribute('height', size); s.setAttribute('class', 'icon'); s.setAttribute('aria-hidden', 'true'); p.setAttribute('d', BINS.find((b) => b.id === id).icon); s.append(p); return s;
 }
 const when = (at) => new Date(at).toLocaleString(undefined, { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' });
-const bytes = (n) => (n < 1000 ? `${n} bytes` : n < 1e6 ? `${(n / 1e3).toFixed(0)} KB` : `${(n / 1e6).toFixed(1)} MB`);
-const url = (f) => `resort-file://${f.agentId}/${f.rel.split('/').map(encodeURIComponent).join('/')}`;
+export const bytes = (n) => (n < 1000 ? `${n} bytes` : n < 1e6 ? `${(n / 1e3).toFixed(0)} KB` : `${(n / 1e6).toFixed(1)} MB`);
+export const url = (f) => `resort-file://${f.agentId}/${f.rel.split('/').map(encodeURIComponent).join('/')}`;
 const PAGE = 80;
 
 let bin = null, items = [], open = null, shown = PAGE, rev = -1, load = 0;
@@ -80,7 +80,16 @@ function view(f) {
   $('#files-back').focus();
 }
 
+/** A link to a file inside a previewed page. The page cannot open it; the user can, with this button. */
+function linkFrom(e) {
+  const frame = $('#files-view iframe'); if (open?.preview !== 'page' || !frame || e.source !== frame.contentWindow || typeof e.data?.resortLink !== 'string') return;
+  let rel; try { const u = new URL(e.data.resortLink); if (u.protocol !== 'resort-file:' || u.hostname !== open.agentId) return; rel = decodeURIComponent(u.pathname).replace(/^\/+/, ''); } catch { return; }
+  const agentId = open.agentId, bad = el('span', { className: 'bad' }); $('#files-view .link-ask')?.remove();
+  $('#files-view .stage').after(el('div', { className: 'link-ask row' }, el('span', { textContent: `This link opens ${rel.split('/').pop()}` }), el('button', { className: 'go', textContent: 'Open file', onclick: () => tell(bad, () => window.resort.openFile(agentId, rel)) }), bad));
+}
+
 export function setupFiles() {
+  window.addEventListener('message', linkFrom);
   const d = $('#files'); let downOutside = false;
   const outside = (e) => { const r = d.getBoundingClientRect(); return e.target === d && (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom); };
   d.addEventListener('pointerdown', (e) => { downOutside = outside(e); });

@@ -13,6 +13,7 @@ const { MAX_CUSTOM, PRESETS, cleanDef, toAgent } = require('./custom');
 const { MAX_ROUTINES, STARTER, cleanRoutine } = require('./routines');
 const { REASONS, waitingTasks } = require('./queue');
 const { MAX_CHANGES, cleanChange, shortLine } = require('./app-changes');
+const { SiteFiles } = require('./site-files');
 
 const MAX_LOG = 300;
 const MAX_TASKS = 200;
@@ -22,7 +23,8 @@ const ACTIVE = new Set(['queued', 'running', 'waiting']);
 
 // Which place on the island a tool belongs to.
 function stationForTool(tool) {
-  if (['Write', 'Edit', 'NotebookEdit', 'mcp__resort__make_image', 'mcp__resort__save_document'].includes(tool)) return 'workshop';
+  if (['Write', 'Edit', 'NotebookEdit', 'mcp__resort__make_image', 'mcp__resort__save_document', 'use-bin-files'].includes(tool)) return 'workshop';
+  if (['mcp__resort__find_files', 'mcp__resort__use_files'].includes(tool)) return 'bins';
   if (/^mcp__resort__(make_clip|get_transcript|video_info|look_at|check_audio|check_app|see_app|open_test_copy)$|^test-app$/.test(tool)) return 'engine';
   if (['Read', 'Glob', 'Grep', 'WebSearch', 'WebFetch'].includes(tool)) return 'library';
   if (/^(Bash|PowerShell|KillShell|BashOutput|TaskOutput|TaskStop)$/.test(tool)) return 'engine';
@@ -55,6 +57,9 @@ function describeTool(tool, input = {}) {
     case 'mcp__resort__publish_app': case 'publish-app': return 'Publishing a new version';
     case 'mcp__resort__make_image': return `Painting: ${cut(input.prompt, 60)}`;
     case 'mcp__resort__ask_agents': return 'Giving out work';
+    case 'mcp__resort__find_files': return input.text ? `Looking in the bins for ${cut(input.text, 50)}` : 'Looking in the bins';
+    case 'mcp__resort__use_files': return 'Choosing files from the bins';
+    case 'use-bin-files': return 'Using files from the bins';
     default: return `Using ${tool}`;
   }
 }
@@ -79,6 +84,7 @@ class Engine extends EventEmitter {
     this.stations = {};
     this.pickups = []; // the last few logs collected, so the window can fly a drone for each
     this.deliveries = []; // the last few tasks that made files, so the window can fly a pigeon for each
+    this.carries = []; // the last few times bin files were approved, so the window can show one being carried
     this.collectEvery = 8000;
     this.settings = { mode: 'practice', maxParallel: 2, model: '' };
     this.tasks = [];
@@ -127,6 +133,7 @@ class Engine extends EventEmitter {
     const keeper = agent.keeper || (agent.id.startsWith('log-keeper-') && !this.agents.includes(agent)), reader = agent.readAll || !this.agents.includes(agent);
     if ((agent.planner || (/^island-planner-/.test(agent.id) && !this.agents.includes(agent))) && /^island\.(md|png)$/.test(f)) return false;
     if ((agent.builder || (/^app-builder-/.test(agent.id) && !this.agents.includes(agent))) && /^app(-old-\d+)?[\\/]/.test(f)) return false; // the app's own source
+    if (this.bins.copies.has(`${agent.id}/${f.split(path.sep).join('/')}`)) return false; // came from the bins
     return !(reader && f === 'recent-work.md') && !(keeper && (f === 'index.md' || f.startsWith('logs' + path.sep)));
   }
 
@@ -199,6 +206,7 @@ class Engine extends EventEmitter {
       pickups: this.pickups,
       bins: { counts: this.bins.counts(), rev: this.bins.rev },
       deliveries: this.deliveries,
+      carries: this.carries,
       approvals: [...this.approvals.values()].map(({ resolve, ...a }) => a),
     };
   }
@@ -432,7 +440,7 @@ class Engine extends EventEmitter {
   _team() {
     return this.active().filter((a) => !a.lead).map((a) => ({
       name: a.name, job: a.job,
-      can: ['write files', a.images && 'make pictures', a.video && 'cut videos and add captions', a.planner && 'suggest improvements for this app', a.builder && 'change this app', 'save Word and PDF files', a.tools.includes('WebSearch') && a.brain.provider === 'claude' && 'search the web', a.tools.includes('Bash') && a.brain.provider === 'claude' && 'run commands'].filter(Boolean).join(', '),
+      can: ['write files', a.images && 'make pictures', a.video && 'cut videos and add captions', a.planner && 'suggest improvements for this app', a.sites && 'use files from the file bins in websites', a.builder && 'change this app', 'save Word and PDF files', a.tools.includes('WebSearch') && a.brain.provider === 'claude' && 'search the web', a.tools.includes('Bash') && a.brain.provider === 'claude' && 'run commands'].filter(Boolean).join(', '),
     }));
   }
 
@@ -503,11 +511,12 @@ class Engine extends EventEmitter {
     return true;
   }
 
-  answer(approvalId, decision) {
+  /** `picks` are the ticked files, for an approval that lists files. */
+  answer(approvalId, decision, picks) {
     const a = this.approvals.get(approvalId);
     if (!a) return false;
     if (!['allow', 'allow-task', 'deny'].includes(decision)) throw new Error('Unknown answer');
-    a.resolve(decision);
+    a.resolve(decision, picks);
     return true;
   }
 
@@ -527,9 +536,9 @@ class Engine extends EventEmitter {
   }
 
   /** Put finished files on record first, then tell the window, which sends a pigeon. */
-  _deliver(agent, files) {
+  _deliver(agent, files, title) {
     try {
-      const got = this.bins.record(agent, files); if (!got.length) return;
+      const got = this.bins.record(agent, files, { title }); if (!got.length) return;
       this.deliveries = [...this.deliveries, { n: (this.deliveries.at(-1)?.n || 0) + 1, agentId: agent.id, files: got.map(({ bin, isNew }) => ({ bin, isNew })) }].slice(-60);
     } catch (e) { this.emit('collect-error', e); }
   }
@@ -589,6 +598,8 @@ class Engine extends EventEmitter {
       handOut: (jobs) => this._handOut(task, jobs, ctrl.signal),
       canPaint: () => { task.pictures = (task.pictures || 0) + 1; return task.pictures <= MAX_PICTURES ? null : `This task already made ${MAX_PICTURES} pictures, which is the most for one task.`; },
       saveFile: (name, ext, data) => { const p = on.reserve(name, ext); fs.writeFileSync(p.full, data); return p.rel; },
+      findFiles: (q) => site.search(q),
+      useFiles: (o) => site.use(o),
       attached: (full) => !!task.attached?.some((f) => path.resolve(f) === full),
       progress: (station, label) => { if (task.status === 'running') { this._place(agent.id, station, label); this._changed(); } },
       /** Claim a free file name in the agent's own folder, so nothing is ever overwritten. */
@@ -604,18 +615,19 @@ class Engine extends EventEmitter {
       briefMark: (mark) => { if (mark) this.briefs[sessionKey] = mark; return this.briefs[sessionKey]; },
       session: (id) => { if (task.mode === 'live') this.sessions[sessionKey] = id; },
       forgetSession: () => { delete this.sessions[sessionKey]; },
-      /** `ask` can hold a title, a reason and button texts. With once, one OK covers one time only. */
+      /** `ask` can hold a title, a reason and button texts. With once, one OK covers one time only. With files, the answer is the list of ticked ones. */
       approve: (tool, input, detail, ask = {}) => {
-        if (allowedForTask.has(tool)) return Promise.resolve(true);
-        if (ctrl.signal.aborted) return Promise.resolve(false);
+        if (!ask.once && allowedForTask.has(tool)) return Promise.resolve(true);
+        if (ctrl.signal.aborted) return Promise.resolve(ask.files ? [] : false);
         return new Promise((done) => {
           const id = randomUUID();
           const label = describeTool(tool, input);
           const before = this.stations[agent.id];
-          const finish = (decision) => {
+          const finish = (decision, picks) => {
             if (!this.approvals.delete(id)) return;
             ctrl.signal.removeEventListener('abort', onAbort);
-            const ok = decision !== 'deny';
+            const chosen = ask.files && (decision !== 'deny' && Array.isArray(picks) ? ask.files.map((f) => f.key).filter((k) => picks.includes(k)) : []);
+            const ok = decision !== 'deny' && (!chosen || chosen.length > 0);
             if (decision === 'allow-task' && !ask.once) allowedForTask.add(tool);
             const stillWaiting = [...this.approvals.values()].some((a) => a.taskId === task.id);
             if (!stillWaiting && task.status === 'waiting') {
@@ -625,7 +637,7 @@ class Engine extends EventEmitter {
             }
             this._log(task, ok ? 'allowed' : 'denied', `${ok ? 'You allowed' : 'You said no to'}: ${label}`);
             this._changed(true);
-            done(ok);
+            done(chosen || ok);
           };
           const onAbort = () => finish('deny');
           ctrl.signal.addEventListener('abort', onAbort);
@@ -637,6 +649,17 @@ class Engine extends EventEmitter {
         });
       },
     };
+
+    const site = agent.sites ? new SiteFiles({
+      bins: this.bins, agent, cwd, free: brain.provider !== 'claude', who: (id) => this.agents.find((a) => a.id === id),
+      titleOf: (r) => shortLine(this.tasks.find((t) => t.agentId === r.agentId && t.files?.some((f) => f.split(path.sep).join('/') === r.rel))?.prompt),
+      approve: (files, ask) => on.approve('use-bin-files', {}, files.map((f) => f.name).join('\n'), { ...ask, once: true, files }),
+      onUse: ({ start, name, path: at }) => {
+        if (start) this.carries = [...this.carries, { n: (this.carries.at(-1)?.n || 0) + 1, agentId: agent.id, bin: start }].slice(-8);
+        else { task.used = [...(task.used || []), { name, path: at }]; this._log(task, 'tool', `Copied ${name} from the bins to ${at}`); }
+        this._changed(true);
+      },
+    }) : null;
 
     try {
       if (agent.readAll) { fs.mkdirSync(cwd, { recursive: true }); fs.writeFileSync(path.join(cwd, 'recent-work.md'), this._recentWork(agent.id)); }
@@ -656,7 +679,7 @@ class Engine extends EventEmitter {
     if (change) Object.assign(change, { ended: this.closed ? 'interrupted' : task.status, endedAt: task.endedAt, ...(task.error && { error: shortLine(task.error, 300) }) });
     const files = changedFiles(cwd, task.startedAt, Infinity).filter((f) => this._made(agent, f) && !task.handed?.includes(f));
     task.files = files.slice(0, 40);
-    this._deliver(agent, files);
+    this._deliver(agent, files, shortLine(task.prompt));
     this.controllers.delete(task.id);
     delete this.stations[agent.id];
     this.lastPickup?.delete(task.id); this._collect(task, true);

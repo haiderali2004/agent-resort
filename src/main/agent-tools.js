@@ -8,6 +8,8 @@ const { isInside } = require('./inside');
 const { SHAPES } = require('./images');
 const V = require('./video');
 const docs = require('./documents');
+const { BINS } = require('./file-kinds');
+const { useText } = require('./site-files');
 
 const say = (text, ...more) => ({ content: [{ type: 'text', text }, ...more] });
 const pic = (data, ext = 'jpg') => ({ type: 'image', data: data.toString('base64'), mimeType: { jpg: 'image/jpeg', png: 'image/png', webp: 'image/webp' }[ext] });
@@ -37,6 +39,18 @@ function agentTools(c) {
     });
     add('ask_agents', 'Give one or more agents a job and wait until all of them finish. Jobs in one call run side by side, so use separate calls when one job needs the result of another. Returns each agent\'s answer and its files.',
       { jobs: z.array(job).min(1).max(6) }, async ({ jobs }) => say(await on.handOut(jobs)));
+  }
+
+  if (agent.sites) {
+    add('find_files', 'Search the file bins: files the agents made earlier. Gives the code, name, type, size, date, agent and task of each file, not what is in it.',
+      { text: z.string().max(200).default('').describe('Words from the file name, the task or the agent. Leave empty for the newest'), type: z.enum(BINS.map((b) => b.id)).optional() },
+      async (q) => {
+        const { files, more } = on.findFiles(q); if (!files.length) return say('No file in the bins matches that.');
+        return say(`${files.map((f) => `[${f.code}] ${f.name} | ${f.type} | ${f.size} | ${f.date} | made by ${f.agent}${f.title ? ` | task: ${f.title}` : ''}`).join('\n')}${more ? '\nThere are more. Use other words or a type to narrow it down.' : ''}`);
+      });
+    add('use_files', 'Ask the user for files from the bins. They see one list and tick what you may use. Those are copied into the "assets" folder of the website, and you get the links. Put all files you need in one request.',
+      { folder: z.string().max(300).describe('The website\'s folder inside yours, such as salon-site'), files: z.array(z.object({ code: z.string().describe('The code from find_files'), why: z.string().min(3).max(200).describe('Why this file is wanted, in plain words for the user') })).min(1).max(20) },
+      async (a) => say(useText(await on.useFiles(a))));
   }
 
   if (agent.images) {
