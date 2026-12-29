@@ -1,6 +1,6 @@
 {
   "name": "agent-resort",
-  "version": "0.12.0",
+  "version": "0.13.0",
   "description": "A 3D resort where your AI agents do real work",
   "main": "src/main/main.js",
   "scripts": {

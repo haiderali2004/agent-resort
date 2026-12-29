@@ -558,6 +558,63 @@ test('work places: only agents who have arrived count, and only a wait for an OK
   await until(() => task(e, id).status === 'done'); assert.equal(e.stations.web, undefined);
 });
 
+/** An App builder whose real check_app and publish_app tools run against a stand-in for the source and GitHub. */
+const builderAt = (play, dir) => {
+  const { agentTools } = require('../src/main/agent-tools'), { statusOf } = require('../src/main/app-changes');
+  const b = { changes: async () => [], check: async () => Buffer.from('x'), plan: async () => ({ version: '0.13.0', files: [], safety: [] }), publish: async () => {} };
+  const r = make(dir, async (o) => {
+    const tools = agentTools({ ...o, tool: (name, _about, _shape, fn) => ({ name, fn }), signal: o.controller.signal, builder: b }), use = (name, a = {}) => tools.find((t) => t.name === name).fn(a);
+    await play({ use, b, on: o.on, cwd: o.cwd }); return { text: 'All done. Published in version 9.9.9 and installed!' };
+  });
+  r.e.setSettings({ mode: 'live' }); const id = r.e.active().find((a) => a.builder)?.id || r.e.addPreset('builder');
+  const see = (version = '0.12.0') => { const c = r.e.changes[0], t = task(r.e, c.id); return statusOf(c, ['running', 'waiting'].includes(t?.status) ? t.status : undefined, version); };
+  const say = async (d) => { await until(() => r.e.approvals.size === 1); r.e.answer([...r.e.approvals.keys()][0], d); };
+  return { ...r, b, id, see, say, start: (p = 'Add a thing\nwith details') => r.e.submit(id, p), ended: () => until(() => r.e.changes[0].ended) };
+};
+
+test('app changes: Working, Needs my OK, Published in version X and Installed follow the real steps', async () => {
+  let sent; const q = builderAt(async ({ use, b }) => { b.publish = () => new Promise((r) => { sent = r; }); await use('check_app'); await use('publish_app', { summary: 'New things' }); });
+  q.start(); assert.equal(q.e.changes[0].title, 'Add a thing'); assert.equal(q.see().label, 'Working');
+  await until(() => q.e.approvals.size); assert.equal(q.see().label, 'Needs my OK'); await q.say('allow'); await until(() => q.e.changes[0].step?.kind === 'check-passed');
+  await until(() => q.e.approvals.size); assert.equal(q.see().label, 'Needs my OK'); await q.say('allow'); await until(() => sent); assert.equal(q.see().label, 'Working'); assert.equal(q.e.changes[0].version, undefined);
+  sent(); await q.ended(); assert.deepEqual([q.see().label, q.see().update], ['Published in version 0.13.0', true]);
+  for (const v of ['0.13.0', '0.13.1', '0.100.0', '1.0.0']) assert.deepEqual([q.see(v).label, q.see(v).update], ['Installed', false]);
+  const f = make(q.dir).e; assert.deepEqual(f.changes, q.e.changes); f.removeAgent(q.id); assert.equal(make(q.dir).e.changes.length, 1); // saved, and it outlives the agent
+});
+
+test('app changes: Not published gives the reason, whatever the agent says', async () => {
+  const cases = [
+    [async () => {}, [], /No file was edited/],
+    [async ({ on }) => { on.tool('Edit', { file_path: 'notes.md' }); }, [], /No file was edited/],
+    [async ({ on }) => { on.tool('Edit', { file_path: 'app/src/a.js' }); }, [], /Files were changed, but no check/],
+    [async ({ use }) => { await use('check_app'); }, ['deny'], /no to running the test copy/],
+    [async ({ use, b }) => { b.check = async () => { throw new Error('The tests failed:\nlots of output'); }; await use('check_app'); }, ['allow'], /did not pass: The tests failed\.$/],
+    [async ({ use }) => { await use('check_app'); }, ['allow'], /check passed, but publishing was never started/],
+    [async ({ use }) => { await use('publish_app', { summary: 'New' }); }, ['deny'], /You said no to publishing/],
+    [async ({ use, b }) => { b.plan = async () => { throw new Error('Run check_app first.'); }; await use('publish_app', { summary: 'New' }); }, [], /did not work: Run check_app first\.$/],
+    [async ({ use, b }) => { b.publish = async () => { throw new Error('GitHub cannot be reached.'); }; await use('publish_app', { summary: 'New' }); }, ['allow'], /did not work: GitHub cannot be reached/],
+    [async () => { throw new Error('No more credit'); }, [], /did not finish: No more credit/],
+  ];
+  for (const [play, answers, want] of cases) { const q = builderAt(play); q.start(); for (const a of answers) await q.say(a); await q.ended(); const s = q.see(); assert.equal(s.label, 'Not published'); assert.match(s.note, /^Ended without publishing\. /); assert.match(s.note, want); }
+  const stop = builderAt(async ({ use }) => { await use('publish_app', { summary: 'New' }); }), id = stop.start(); await until(() => stop.e.approvals.size); stop.e.stop(id); await stop.ended(); assert.match(stop.see().note, /was stopped/);
+  const p = builderAt(async () => {}); p.e.setSettings({ mode: 'practice' }); p.start(); await p.ended(); assert.match(p.see().note, /practice task/);
+  p.e.submit('web', 'x'); assert.equal(p.e.changes.length, 1); // other agents are not listed
+});
+
+test('app changes: Unknown when there is no record, and after a restart nothing is guessed', async () => {
+  const { statusOf, laterVersion, newer } = require('../src/main/app-changes'), file = (dir) => path.join(dir, 'd.json'), edit = (dir, fn) => { const d = JSON.parse(fs.readFileSync(file(dir), 'utf8')); fn(d); fs.writeFileSync(file(dir), JSON.stringify(d)); };
+  const q = builderAt(async () => {}); q.start('Old work'); await q.ended(); q.start('Waiting'); await until(() => q.e.changes[0].ended && q.e.changes.length === 2); edit(q.dir, (d) => { delete d.changes; });
+  const old = make(q.dir).e.changes; assert.deepEqual(old.map((c) => [c.title, statusOf(c, undefined, '1.0.0').label]).sort(), [['Old work', 'Unknown'], ['Waiting', 'Unknown']]);
+  // Closed in the middle: of the work, and of the sending.
+  const w = builderAt(() => new Promise(() => {})); w.start(); const a = make(w.dir).e.changes[0]; assert.match(statusOf(a, undefined, '0.12.0').note, /app closed before/); assert.equal(statusOf(a, undefined, '0.12.0').label, 'Not published');
+  const s = builderAt(async ({ use, b }) => { b.publish = () => new Promise(() => {}); await use('publish_app', { summary: 'New' }); }); s.start(); await s.say('allow'); await until(() => s.e.changes[0].step?.kind === 'sending');
+  const c = make(s.dir).e.changes[0]; assert.deepEqual([statusOf(c, undefined, '0.13.0').label, /0\.13\.0 was being sent/.test(statusOf(c, undefined, '0.13.0').note)], ['Unknown', true]);
+  edit(q.dir, (d) => { d.changes = [null, { id: 1 }, { id: 'x', title: 'Fine', at: 5, version: 'soon' }]; }); assert.equal(make(q.dir).e.changes.find((x) => x.id === 'x').version, undefined); // damaged rows
+  // Work left over can go out with a later task, and the panel says no more than that.
+  const left = { id: 'l', endedAt: 5, edited: true }, out = { id: 'o', version: '0.13.0', publishedAt: 9, endedAt: 9 }; assert.equal(laterVersion([out, left], left), '0.13.0'); assert.equal(laterVersion([out, left], { ...left, endedAt: 10 }), null); assert.equal(laterVersion([out], { id: 'q', endedAt: 5 }), null);
+  assert.ok(newer('0.10.0', '0.9.9')); assert.ok(!newer('0.9.0', '0.9.0')); assert.ok(!newer('x', '0.1.0'));
+});
+
 test('one OK for publishing covers one time only, and the planner gets facts without its own tasks', async () => {
   const fs = require('fs'), os = require('os'), path = require('path'), { Engine } = require('../src/main/engine'), { islandFacts } = require('../src/main/island-facts');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'resort-once-')); let asked = 0;

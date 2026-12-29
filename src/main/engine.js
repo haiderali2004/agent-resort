@@ -12,6 +12,7 @@ const { writeLog, addToIndex } = require('./log-keeper');
 const { MAX_CUSTOM, PRESETS, cleanDef, toAgent } = require('./custom');
 const { MAX_ROUTINES, STARTER, cleanRoutine } = require('./routines');
 const { REASONS, waitingTasks } = require('./queue');
+const { MAX_CHANGES, cleanChange, shortLine } = require('./app-changes');
 
 const MAX_LOG = 300;
 const MAX_TASKS = 200;
@@ -87,6 +88,7 @@ class Engine extends EventEmitter {
     this.notes = {};
     this.custom = [];
     this.paused = {}; // agent id -> { why, quiet, then }: its waiting tasks start only after the user says so
+    this.changes = []; // what became of each App builder task, newest first
     this.routines = [];
     this.starterGone = false; // the starter routine was edited or deleted
     this.briefs = {}; // which version of its instructions each conversation has seen
@@ -97,9 +99,16 @@ class Engine extends EventEmitter {
     this.agents = [...agents, ...this.custom.map(toAgent)].map((a) => ({ ...a, name: this.names[a.id] || a.name }));
     for (const a of this.active()) a.brain = this._validBrain(a, this.brains[a.id]) || (PROVIDERS[a.brain] ? { provider: a.brain, model: PROVIDERS[a.brain].defaultModel } : { provider: 'claude' });
     for (const a of this.active()) fs.mkdirSync(this.cwd(a.id), { recursive: true });
-    this._pauseRestored();
+    this._pauseRestored(); this._findOldChanges();
     this.bins = new FileBins({ file: path.join(path.dirname(dataFile), 'files.json'), workspace });
     this._findOldFiles();
+  }
+
+  /** App builder tasks from before there was a record. What became of them is not known, so nothing is guessed. */
+  _findOldChanges() {
+    const have = new Set(this.changes.map((c) => c.id)), builders = new Set(this.active().filter((a) => a.builder).map((a) => a.id));
+    const old = this.tasks.filter((t) => builders.has(t.agentId) && t.startedAt && !have.has(t.id)).map((t) => ({ id: t.id, title: shortLine(t.prompt), at: t.startedAt, unknown: true }));
+    if (old.length) this.changes = [...this.changes, ...old].sort((a, b) => b.at - a.at).slice(0, MAX_CHANGES);
   }
 
   /** Files from before the bins existed, or from a run that was cut off. Quietly, with no pigeons. */
@@ -143,6 +152,7 @@ class Engine extends EventEmitter {
       this.briefs = d.briefs || {};
       this.custom = (d.custom || []).filter((c) => /^[a-z0-9-]{3,50}$/.test(c?.id)).flatMap((c) => { try { return [cleanDef(c, c.id)]; } catch { return []; } });
       for (const [id, p] of Object.entries(d.paused || {})) if (REASONS.includes(p?.why)) this.paused[id] = { why: p.why, ...(REASONS.includes(p.then) && { then: p.then }) };
+      this.changes = (Array.isArray(d.changes) ? d.changes : []).map(cleanChange).filter(Boolean);
       this.starterGone = d.starterGone === true;
       this.routines = (Array.isArray(d.routines) ? d.routines : []).filter((r) => /^[0-9a-f-]{36}$/.test(r?.id)).flatMap((r) => { try { return [cleanRoutine(r, r.id)]; } catch { return []; } });
     } catch {
@@ -160,8 +170,8 @@ class Engine extends EventEmitter {
   save() {
     fs.mkdirSync(path.dirname(this.dataFile), { recursive: true });
     const tmp = this.dataFile + '.tmp';
-    const { settings, sessions, names, brains, notes, custom, briefs, routines, starterGone, paused } = this;
-    fs.writeFileSync(tmp, JSON.stringify({ settings, sessions, names, brains, notes, custom, briefs, routines, starterGone, paused, tasks: this.tasks }));
+    const { settings, sessions, names, brains, notes, custom, briefs, routines, starterGone, paused, changes } = this;
+    fs.writeFileSync(tmp, JSON.stringify({ settings, sessions, names, brains, notes, custom, briefs, routines, starterGone, paused, changes, tasks: this.tasks }));
     fs.renameSync(tmp, this.dataFile);
   }
 
@@ -183,6 +193,7 @@ class Engine extends EventEmitter {
       notes: this.notes,
       routines: this.routineList(),
       paused: this.paused,
+      changes: this.changes,
       workspace: this.workspace,
       stations: { ...this.stations },
       pickups: this.pickups,
@@ -554,6 +565,8 @@ class Engine extends EventEmitter {
     task.status = 'running';
     task.startedAt = Date.now();
     this._place(agent.id, 'gazebo', 'Thinking');
+    const change = agent.builder ? { id: task.id, title: shortLine(task.prompt), at: task.startedAt, ...(task.mode === 'practice' && { practice: true }) } : null;
+    if (change) this.changes = [change, ...this.changes].slice(0, MAX_CHANGES);
     this._changed(true);
 
     const on = {
@@ -561,9 +574,16 @@ class Engine extends EventEmitter {
       tool: (tool, input) => {
         const label = describeTool(tool, input);
         this._log(task, 'tool', label);
+        if (change && ['Write', 'Edit'].includes(tool) && input?.file_path && isInside(path.join(cwd, 'app'), path.resolve(cwd, input.file_path))) change.edited = true;
         // An approval may already be on screen for this very call; keep them at the desk.
         if (task.status === 'running') this._place(agent.id, stationForTool(tool), label);
         this._changed();
+      },
+      /** The app's own check and publish steps report here how they went. Sending can end after the task did, and still counts. */
+      step: (kind, more = {}) => {
+        if (!change) return;
+        change.step = { kind, ...more }; if (kind === 'published') { change.version = more.version; change.publishedAt = Date.now(); }
+        this._changed(true);
       },
       team: () => this._team(),
       handOut: (jobs) => this._handOut(task, jobs, ctrl.signal),
@@ -633,6 +653,7 @@ class Engine extends EventEmitter {
     if (ctrl.signal.aborted) task.status = 'stopped';
     delete task.stopRequested; delete task.delegating;
     task.endedAt = Date.now();
+    if (change) Object.assign(change, { ended: this.closed ? 'interrupted' : task.status, endedAt: task.endedAt, ...(task.error && { error: shortLine(task.error, 300) }) });
     const files = changedFiles(cwd, task.startedAt, Infinity).filter((f) => this._made(agent, f) && !task.handed?.includes(f));
     task.files = files.slice(0, 40);
     this._deliver(agent, files);

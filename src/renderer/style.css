@@ -156,6 +156,11 @@ dialog h2 { font-size: 22px; }
 .q-pause { display: flex; align-items: center; gap: 12px; background: var(--mango); border-radius: 12px; padding: 8px 12px; margin-top: 8px; } .q-pause p { margin: 0; flex: 1; font-size: 14px; }
 #queue ol { list-style: none; margin: 0; padding: 0; } #queue li { border-top: 1px solid var(--line); padding: 10px 0; } #queue ol li:first-child { border: 0; } #queue .row button { padding: 5px 12px; font-size: 14px; } #queue .row { margin-top: 6px; }
 #queue select { border: 1px solid #a9c6ca; border-radius: 8px; padding: 5px 8px; background: #fff; }
+#open-changes { margin-top: 8px; } #changes { width: min(600px, calc(100vw - 48px)); } #changes[open] { display: flex; flex-direction: column; } #changes-body { overflow-y: auto; min-height: 0; padding: 2px; }
+#changes ul { list-style: none; margin: 10px 0 0; padding: 0; } #changes li { border-top: 1px solid var(--line); padding: 12px 0; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 14px; align-items: start; }
+#changes li > b { overflow-wrap: anywhere; } #changes li > :is(time, p, div) { grid-column: 1 / -1; } #changes time { font-size: 13px; color: var(--soft); } #changes li p { margin: 0; font-size: 14px; overflow-wrap: anywhere; }
+.c-status { font-size: 13px; font-weight: 700; border-radius: 999px; padding: 2px 11px; background: var(--wash); white-space: nowrap; } .c-status.ok { background: var(--mango); } .c-status.published { background: var(--ink); color: #fff; } .c-status.installed { background: var(--leaf); color: #fff; } .c-status.unpublished { color: var(--coral); } .c-status.unknown { color: var(--soft); }
+.c-update { display: flex; align-items: center; gap: 12px; background: var(--mango); border-radius: 12px; padding: 8px 12px; margin-top: 6px; } .c-update p { flex: 1; } .c-update span { display: block; }
 #toast { position: fixed; bottom: 118px; left: 16px; background: var(--coral); color: #fff; border-radius: 12px; padding: 10px 16px; max-width: 440px; font-weight: 600; visibility: hidden; }
 #toast.on { visibility: visible; }
 @media (max-width: 1100px) { body { grid-template-columns: minmax(0, 1fr) 330px; } #mode-note { order: 9; flex-basis: 100%; } }

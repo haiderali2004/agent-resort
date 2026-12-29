@@ -5,6 +5,7 @@ import { openBin, refresh, setupFiles } from './files.js';
 import { saveTask, setupRoutines } from './routines.js';
 import { openQueue, placeText, queueCards, refreshQueue, setupQueue } from './queue.js';
 import { waitingTasks } from '../main/queue.js';
+import { openChanges, refreshChanges, setupChanges } from './changes.js';
 
 const $ = (s) => document.querySelector(s);
 const el = (tag, props = {}, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids.filter((k) => k != null)); return n; };
@@ -108,7 +109,8 @@ function drawWho() {
     w.replaceChildren(el('div', { className: 'head' }, dot(a), name, el('span', { className: 'job', textContent: a.job })),
       el('div', { className: 'row' }, el('button', { textContent: 'Open folder', onclick: act(() => window.resort.openFolder(a.id)) }),
         el('button', { textContent: 'Fresh start', title: 'Forget the conversation so far. Files stay.', onclick: act(async () => { await window.resort.newConversation(a.id); $('#ask-note').textContent = 'Next task starts with a clean memory.'; }) }),
-        a.custom ? el('button', { textContent: 'Edit', onclick: () => openMaker(agentOf(a.id)) }) : null),
+        a.custom ? el('button', { textContent: 'Edit', onclick: () => openMaker(agentOf(a.id)) }) : null,
+        a.builder ? el('button', { id: 'who-changes', textContent: 'App changes', onclick: openChanges }) : null),
       el('div', { className: 'brain' }));
     const box = el('textarea', { rows: 5, maxLength: 6000, value: state.notes[a.id] || '', placeholder: 'Your brand, your style, things to always or never do' });
     box.setAttribute('aria-label', `Standing notes for ${a.name}`);
@@ -225,9 +227,9 @@ function drawKeys() {
   }));
 }
 
-function drawUpdate() {
-  const u = state.update, go = $('#update-go');
-  const view = {
+/** What to say about updates, and the button that goes with it: text, button, what it calls. */
+function updateView(u) {
+  return {
     off: [`Version ${u.version}. This copy is not connected to GitHub, so it cannot update itself.`],
     idle: [`Version ${u.version}`, 'Check for updates', 'updateCheck'],
     latest: [`Version ${u.version}. You have the newest one.`, 'Check again', 'updateCheck'],
@@ -237,6 +239,9 @@ function drawUpdate() {
     ready: [`Version ${u.next} is downloaded.`, 'Restart and update', 'updateInstall'],
     error: [u.error, 'Try again', 'updateCheck'],
   }[u.status];
+}
+function drawUpdate() {
+  const u = state.update, go = $('#update-go'), view = updateView(u);
   $('#update-text').textContent = view[0]; go.hidden = !view[1]; go.textContent = view[1] || '';
   go.onclick = async () => { try { await window.resort[view[2]](); } catch (e) { $('#update-text').textContent = e.message; } };
   const pill = $('#update-pill'); pill.hidden = !['available', 'ready'].includes(u.status); pill.textContent = u.status === 'ready' ? 'Update ready' : 'Update available';
@@ -262,7 +267,7 @@ function syncPeople() {
   if (!agentOf(selected)) { selected = now[0].id; $('#prompt').value = drafts[selected] || ''; world.select(selected, false); }
 }
 
-function draw(jump) { syncPeople(); drawTop(); drawCrew(); drawApprovals(); drawWho(); drawFit(); drawFeed(jump); for (const a of active()) world.go(a.id, state.stations[a.id]?.station || 'pool'); flyDrones(); flyPigeons(); refresh(state.bins.rev); drawQueue(); }
+function draw(jump) { syncPeople(); drawTop(); drawCrew(); drawApprovals(); drawWho(); drawFit(); drawFeed(jump); for (const a of active()) world.go(a.id, state.stations[a.id]?.station || 'pool'); flyDrones(); flyPigeons(); refresh(state.bins.rev); drawQueue(); refreshChanges(); }
 
 let keepTag = null, said = '', noted = null; // noted: the task just sent, while the line under the box says where it stands
 function drawQueue() {
@@ -335,7 +340,7 @@ function openMaker(a) {
   brain.onchange = limit; limit();
   const remove = $('#m-remove'); remove.hidden = !a; remove.textContent = 'Remove agent';
   remove.onclick = async () => {
-    if (remove.textContent === 'Remove agent') { remove.textContent = 'Yes, remove it'; $('#m-error').textContent = `${a.name} and its task history will go. Files in its folder stay${waitingTasks(state.tasks, a.id).length ? ', and its waiting tasks are held for another agent' : ''}.`; return; }
+    if (remove.textContent === 'Remove agent') { remove.textContent = 'Yes, remove it'; $('#m-error').textContent = `${a.name} and its task history will go. Files in its folder stay${waitingTasks(state.tasks, a.id).length ? ', and its waiting tasks are held for another agent' : ''}.${a.builder ? ' The App changes list stays too.' : ''}`; return; }
     try { await window.resort.removeAgent(a.id); $('#maker').close(); } catch (e) { $('#m-error').textContent = e.message; remove.textContent = 'Remove agent'; }
   };
   $('#maker-form').onsubmit = async (e) => {
@@ -374,7 +379,7 @@ async function start() {
   world = new World($('#island'), active());
   for (const s of world.signs) { const n = el('div', { className: 'sign', textContent: s.title }); signs.push([n, s]); $('#labels').append(n); }
   const reload = async () => { state = await window.resort.state(); draw(); };
-  setupBins(); setupFiles(); setupRoutines({ el, state: () => state, reload, show: arrived }); setupQueue({ el, state: () => state, reload, toast });
+  setupBins(); setupFiles(); setupRoutines({ el, state: () => state, reload, show: arrived }); setupQueue({ el, state: () => state, reload, toast }); setupChanges({ el, state: () => state, updateView });
   keepTag = el('button', { className: 'bin-name', id: 'open-queue', textContent: 'Queue keeper', onclick: openQueue }); keepTag.style.setProperty('--c', '#2fb35f'); $('#bins').append(keepTag);
   selected = active()[0].id; world.select(selected, false); draw(true);
   window.resort.onState((s) => { state = s; draw(); });
