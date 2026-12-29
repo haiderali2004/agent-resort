@@ -35,7 +35,7 @@
     <textarea id="prompt" rows="3" maxlength="20000"></textarea>
     <div id="attached"></div>
     <div id="fit" role="status"></div>
-    <div class="row"><button type="submit" class="go">Send task</button><button type="button" id="attach">Attach</button><button type="button" id="arena" title="Copies your text and opens arena.ai. You paste and send it there.">Open in Arena</button></div>
+    <div class="row"><button type="submit" class="go">Send task</button><button type="button" id="hold" title="Put it in the queue. It starts only when you press Release.">Hold</button><button type="button" id="attach">Attach</button><button type="button" id="arena" title="Copies your text and opens arena.ai. You paste and send it there.">Open in Arena</button></div>
     <p id="ask-note" aria-live="polite"></p>
   </form>
 </aside>
@@ -58,6 +58,7 @@
   </form>
 </dialog>
 <dialog id="routines" aria-labelledby="routines-title"><form method="dialog"><h2 id="routines-title"></h2><button class="close" aria-label="Close">Close</button></form><div id="routines-body"></div></dialog>
+<dialog id="queue" aria-labelledby="queue-title"><form method="dialog"><h2 id="queue-title">Waiting tasks</h2><button class="close" aria-label="Close">Close</button></form><div id="queue-bad" class="bad" role="alert"></div><div id="queue-body"></div></dialog>
 <dialog id="settings">
   <form method="dialog"><h2>Settings</h2><button class="close" aria-label="Close">Close</button></form>
   <label>Updates</label>

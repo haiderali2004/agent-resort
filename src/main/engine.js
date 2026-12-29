@@ -11,6 +11,7 @@ const { FileBins } = require('./file-bins');
 const { writeLog, addToIndex } = require('./log-keeper');
 const { MAX_CUSTOM, PRESETS, cleanDef, toAgent } = require('./custom');
 const { MAX_ROUTINES, STARTER, cleanRoutine } = require('./routines');
+const { REASONS, waitingTasks } = require('./queue');
 
 const MAX_LOG = 300;
 const MAX_TASKS = 200;
@@ -85,6 +86,7 @@ class Engine extends EventEmitter {
     this.brains = {};
     this.notes = {};
     this.custom = [];
+    this.paused = {}; // agent id -> { why, quiet, then }: its waiting tasks start only after the user says so
     this.routines = [];
     this.starterGone = false; // the starter routine was edited or deleted
     this.briefs = {}; // which version of its instructions each conversation has seen
@@ -95,6 +97,7 @@ class Engine extends EventEmitter {
     this.agents = [...agents, ...this.custom.map(toAgent)].map((a) => ({ ...a, name: this.names[a.id] || a.name }));
     for (const a of this.active()) a.brain = this._validBrain(a, this.brains[a.id]) || (PROVIDERS[a.brain] ? { provider: a.brain, model: PROVIDERS[a.brain].defaultModel } : { provider: 'claude' });
     for (const a of this.active()) fs.mkdirSync(this.cwd(a.id), { recursive: true });
+    this._pauseRestored();
     this.bins = new FileBins({ file: path.join(path.dirname(dataFile), 'files.json'), workspace });
     this._findOldFiles();
   }
@@ -139,6 +142,7 @@ class Engine extends EventEmitter {
       this.notes = d.notes || {};
       this.briefs = d.briefs || {};
       this.custom = (d.custom || []).filter((c) => /^[a-z0-9-]{3,50}$/.test(c?.id)).flatMap((c) => { try { return [cleanDef(c, c.id)]; } catch { return []; } });
+      for (const [id, p] of Object.entries(d.paused || {})) if (REASONS.includes(p?.why)) this.paused[id] = { why: p.why, ...(REASONS.includes(p.then) && { then: p.then }) };
       this.starterGone = d.starterGone === true;
       this.routines = (Array.isArray(d.routines) ? d.routines : []).filter((r) => /^[0-9a-f-]{36}$/.test(r?.id)).flatMap((r) => { try { return [cleanRoutine(r, r.id)]; } catch { return []; } });
     } catch {
@@ -146,7 +150,8 @@ class Engine extends EventEmitter {
       try { fs.renameSync(this.dataFile, `${this.dataFile}.broken-${Date.now()}`); } catch {}
     }
     // Nothing survives a restart mid-run. Never restart work (and spend usage) silently.
-    for (const t of this.tasks) if (ACTIVE.has(t.status)) {
+    // The user's waiting tasks are kept; _pauseRestored makes them wait for Resume.
+    for (const t of this.tasks) if (ACTIVE.has(t.status) && (t.status !== 'queued' || t.parentId)) {
       t.status = 'interrupted'; t.endedAt = t.endedAt || Date.now();
       t.error = 'The app closed before this finished.'; delete t.delegating;
     }
@@ -155,12 +160,15 @@ class Engine extends EventEmitter {
   save() {
     fs.mkdirSync(path.dirname(this.dataFile), { recursive: true });
     const tmp = this.dataFile + '.tmp';
-    const { settings, sessions, names, brains, notes, custom, briefs, routines, starterGone } = this;
-    fs.writeFileSync(tmp, JSON.stringify({ settings, sessions, names, brains, notes, custom, briefs, routines, starterGone, tasks: this.tasks }));
+    const { settings, sessions, names, brains, notes, custom, briefs, routines, starterGone, paused } = this;
+    fs.writeFileSync(tmp, JSON.stringify({ settings, sessions, names, brains, notes, custom, briefs, routines, starterGone, paused, tasks: this.tasks }));
     fs.renameSync(tmp, this.dataFile);
   }
 
-  _changed(persist = false) { if (persist) this.save(); this.emit('change'); }
+  _changed(persist = false) {
+    for (const id of Object.keys(this.paused)) if (!waitingTasks(this.tasks, id).length) delete this.paused[id]; // nothing left to pause
+    if (persist) this.save(); this.emit('change');
+  }
 
   snapshot() {
     const perAgent = {};
@@ -174,6 +182,7 @@ class Engine extends EventEmitter {
       services: Object.entries(PROVIDERS).map(([id, p]) => ({ id, label: p.label, models: p.models, hasKey: this.hasKey(id) })),
       notes: this.notes,
       routines: this.routineList(),
+      paused: this.paused,
       workspace: this.workspace,
       stations: { ...this.stations },
       pickups: this.pickups,
@@ -235,16 +244,18 @@ class Engine extends EventEmitter {
     if (brain && JSON.stringify(brain) !== JSON.stringify(a.brain)) this.setBrain(agentId, brain); else this._changed(true);
   }
 
-  /** Take an agent off the island. Its folder and files stay on disk. */
+  /** Take an agent off the island. Its folder and files stay on disk, and its waiting tasks stay as held. */
   removeAgent(agentId) {
     const a = this.agent(agentId);
     if (!a.custom) throw new Error('Only agents you added can be removed.');
-    if (this.tasks.some((t) => t.agentId === agentId && ACTIVE.has(t.status))) throw new Error(`${a.name} still has work. Stop it first.`);
+    const keep = new Set(waitingTasks(this.tasks, agentId));
+    if (this.tasks.some((t) => t.agentId === agentId && ACTIVE.has(t.status) && !keep.has(t))) throw new Error(`${a.name} still has work. Stop it first.`);
+    for (const t of keep) { t.hold = true; t.lost = a.name; }
     this.custom = this.custom.filter((c) => c.id !== agentId);
     this.agents = this.agents.filter((x) => x.id !== agentId);
-    this.tasks = this.tasks.filter((t) => t.agentId !== agentId);
+    this.tasks = this.tasks.filter((t) => t.agentId !== agentId || keep.has(t));
     for (const k of Object.keys(this.sessions)) if (k === agentId || k.startsWith(`${agentId}:`)) delete this.sessions[k];
-    for (const m of [this.names, this.brains, this.notes, this.stations]) delete m[agentId];
+    for (const m of [this.names, this.brains, this.notes, this.stations, this.paused]) delete m[agentId];
     for (const k of Object.keys(this.briefs)) if (k === agentId || k.startsWith(`${agentId}:`)) delete this.briefs[k];
     this._changed(true);
   }
@@ -302,8 +313,8 @@ class Engine extends EventEmitter {
     this._changed(true);
   }
 
-  /** The name of someone who is working now, if anyone. */
-  busy() { const t = this.tasks.find((x) => ACTIVE.has(x.status)); return t ? this.agent(t.agentId).name : null; }
+  /** The name of someone who is working now, if anyone. Waiting tasks are saved, so they do not stand in the way of an update. */
+  busy() { const t = this.tasks.find((x) => x.status === 'running' || x.status === 'waiting'); return t ? this.agent(t.agentId).name : null; }
 
   /** Choose which model an agent thinks with. Tasks already queued keep the one they were given. */
   setBrain(agentId, brain) {
@@ -317,16 +328,85 @@ class Engine extends EventEmitter {
   /** Forget the conversation so the next task starts fresh. Files stay. */
   newConversation(agentId) { this.agent(agentId); delete this.sessions[agentId]; for (const p of Object.keys(PROVIDERS)) delete this.sessions[`${agentId}:${p}`]; this._changed(true); }
 
-  /** `attached` are full paths the user picked. The agent may read those without asking again. */
-  submit(agentId, prompt, attached = []) { return this._enqueue(agentId, prompt, this.settings.mode, { attached: attached.slice(0, 10) }).id; }
+  /** `attached` are full paths the user picked. The agent may read those without asking again. With `hold` it waits for Release. */
+  submit(agentId, prompt, attached = [], hold = false) {
+    if (this.paused[agentId]) this.paused[agentId].quiet = false; // ask again, now that there is one more
+    return this._enqueue(agentId, prompt, this.settings.mode, { attached: attached.slice(0, 10), ...(hold && { hold: true }) }).id;
+  }
+
+  // The user's part of the queue. A held task waits for Release, and a paused agent waits for the user's word.
+  // Jobs from the Instructor pass both by: he is waiting for their answers.
+
+  /** After a restart: keep what was waiting, and start none of it. */
+  _pauseRestored() {
+    for (const t of waitingTasks(this.tasks)) {
+      if (!this.active().some((a) => a.id === t.agentId)) { t.hold = true; t.lost ||= 'An agent'; continue; }
+      const p = this.paused[t.agentId]; if (p?.why !== 'restart') this.paused[t.agentId] = { why: 'restart', ...(p && { then: p.why }) };
+    }
+  }
+
+  /** One of the user's tasks that has not started. */
+  _queued(taskId) {
+    const t = waitingTasks(this.tasks).find((x) => x.id === taskId);
+    if (!t) throw new Error('That task is not waiting any more: it has started or was cancelled.');
+    return t;
+  }
+  holdTask(taskId) { this._queued(taskId).hold = true; this._changed(true); }
+  releaseTask(taskId) {
+    const t = this._queued(taskId); if (t.lost) throw new Error('Pick another agent for this task first.');
+    delete t.hold; if (this.paused[t.agentId]) this.paused[t.agentId].quiet = false;
+    this._changed(true); this._pump();
+  }
+  editTask(taskId, text) {
+    const t = this._queued(taskId); text = String(text || '').trim();
+    if (!text) throw new Error('The task is empty'); if (text.length > 20000) throw new Error('The task is too long.');
+    t.prompt = text; this._changed(true);
+  }
+  /** Swap places with the one before (-1) or after (1) in the same agent's line. */
+  moveTask(taskId, by) {
+    const t = this._queued(taskId), line = waitingTasks(this.tasks, t.agentId), other = line[line.indexOf(t) + (by < 0 ? -1 : 1)]; if (!other) return;
+    const i = this.tasks.indexOf(t), j = this.tasks.indexOf(other); this.tasks[i] = other; this.tasks[j] = t; this._changed(true);
+  }
+  /** Give the task of a removed agent to another one, last in line and still held. */
+  assignTask(taskId, agentId) {
+    const t = this._queued(taskId), a = this.agent(agentId); if (!t.lost) throw new Error('This task already has an agent.');
+    this._ready(a, t.mode);
+    t.agentId = a.id; t.brain = { ...a.brain }; t.hold = true; delete t.lost;
+    this.tasks.splice(this.tasks.indexOf(t), 1); this.tasks.unshift(t); this._changed(true);
+  }
+  /** Resume after a restart, for one agent or for all. If there was still a question to answer, ask that now. */
+  resumeQueue(agentId) {
+    for (const [id, p] of Object.entries(this.paused)) if (p.why === 'restart' && (!agentId || id === agentId)) {
+      const why = p.then || (this.active().find((a) => a.id === id)?.builder && 'next');
+      if (why) this.paused[id] = { why }; else delete this.paused[id];
+    }
+    this._changed(true); this._pump();
+  }
+  continueQueue(agentId) { if (this.paused[agentId]?.why === 'restart') return this.resumeQueue(agentId); delete this.paused[agentId]; this._changed(true); this._pump(); }
+  keepWaiting(agentId) { if (this.paused[agentId]) this.paused[agentId].quiet = true; this._changed(true); }
+
+  /** A task ended: decide if the next one may follow by itself. */
+  _pauseAfter(task, agent) {
+    if (this.closed || this.paused[agent.id]) return;
+    const line = waitingTasks(this.tasks, agent.id), ready = line.some((t) => !t.hold), bad = task.status !== 'done';
+    // The app builder always asks: the last change may still need publishing or updating.
+    if (!(bad && ready) && !(agent.builder && line.length)) return;
+    this.paused[agent.id] = { why: bad ? task.status : 'next' };
+    if (ready) this.emit('paused', { agent });
+  }
+
+  /** Throws when an agent lacks a key it needs. */
+  _ready({ brain, name, images }, mode) {
+    if (mode === 'live' && images && !this.hasKey('cloudflare')) throw new Error(`${name} needs your Cloudflare details first. Add them in Settings.`);
+    if (mode === 'live' && brain.provider !== 'claude' && !this.hasKey(brain.provider)) throw new Error(`${name} needs a ${PROVIDERS[brain.provider].label} key first. Add it in Settings.`);
+  }
 
   _enqueue(agentId, prompt, mode, extra = {}) {
     if (!extra.attached?.length) delete extra.attached;
-    const { brain, name } = this.agent(agentId);
+    const agent = this.agent(agentId), { brain } = agent;
     prompt = String(prompt || '').trim();
     if (!prompt) throw new Error('The task is empty');
-    if (mode === 'live' && this.agent(agentId).images && !this.hasKey('cloudflare')) throw new Error(`${name} needs your Cloudflare details first. Add them in Settings.`);
-    if (mode === 'live' && brain.provider !== 'claude' && !this.hasKey(brain.provider)) throw new Error(`${name} needs a ${PROVIDERS[brain.provider].label} key first. Add it in Settings.`);
+    this._ready(agent, mode);
     const task = { id: randomUUID(), agentId, prompt, brain: { ...brain }, mode, status: 'queued', createdAt: Date.now(), log: [], files: [], ...extra };
     this.tasks.unshift(task);
     if (this.tasks.length > MAX_TASKS) this.tasks = this.tasks.filter((t, i) => i < MAX_TASKS || ACTIVE.has(t.status));
@@ -404,7 +484,8 @@ class Engine extends EventEmitter {
   stop(taskId) {
     const t = this.tasks.find((x) => x.id === taskId);
     if (!t || !ACTIVE.has(t.status)) return false;
-    if (t.status === 'queued') { t.status = 'stopped'; t.endedAt = Date.now(); this._collect(t, true); this._changed(true); this._ended(t); return true; }
+    if (t.lost) { this.tasks = this.tasks.filter((x) => x !== t); this._changed(true); return true; } // its agent is gone, so there is no history to keep it in
+    if (t.status === 'queued') { delete t.hold; t.status = 'stopped'; t.endedAt = Date.now(); this._collect(t, true); this._changed(true); this._ended(t); return true; }
     t.stopRequested = true;
     this.controllers.get(taskId)?.abort();
     for (const k of this.tasks.filter((x) => x.parentId === taskId)) this.stop(k.id); // stopping the instructor stops what it started
@@ -428,6 +509,7 @@ class Engine extends EventEmitter {
     for (const t of this.tasks.filter((x) => x.status === 'queued').reverse()) {
       if (free <= 0) break;
       if (busyAgents.has(t.agentId)) continue;
+      if (!t.parentId && (t.hold || this.paused[t.agentId])) continue;
       busyAgents.add(t.agentId); free--;
       this._run(t);
     }
@@ -557,6 +639,7 @@ class Engine extends EventEmitter {
     this.controllers.delete(task.id);
     delete this.stations[agent.id];
     this.lastPickup?.delete(task.id); this._collect(task, true);
+    this._pauseAfter(task, agent);
     this._ended(task);
     this._changed(!this.closed);
     if (!this.closed && !task.parentId) this.emit('finished', { agent, task });

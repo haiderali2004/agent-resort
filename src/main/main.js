@@ -122,6 +122,7 @@ app.whenReady().then(() => {
     n.show();
   };
   engine.on('approval', ({ agent, label }) => notify(`${agent.name} needs your OK`, label));
+  engine.on('paused', ({ agent }) => notify(`${agent.name} has tasks waiting`, 'They start when you press Continue.'));
   engine.on('finished', ({ agent, task }) => {
     if (task.status === 'done') notify(`${agent.name} finished`, task.prompt.slice(0, 100));
     if (task.status === 'failed') notify(`${agent.name} hit a problem`, (task.error || '').slice(0, 140));
@@ -146,11 +147,13 @@ app.whenReady().then(() => {
     if (r.canceled) return [];
     const files = r.filePaths.slice(0, 10).map((f) => path.resolve(f)); files.forEach((f) => picked.add(f)); return files;
   });
-  handle('submit', (agentId, prompt, attached = []) => {
+  const QUEUE = new Set(['holdTask', 'releaseTask', 'editTask', 'moveTask', 'assignTask', 'resumeQueue', 'continueQueue', 'keepWaiting']);
+  handle('queue', (what, ...args) => { if (!QUEUE.has(what)) throw new Error('Not allowed'); engine[what](...args); });
+  handle('submit', (agentId, prompt, attached = [], hold = false) => {
     const ok = (f) => typeof f === 'string' && (picked.has(f) || engine.tasks.some((t) => t.attached?.includes(f)));
     if (!Array.isArray(attached) || !attached.every(ok)) throw new Error('Attach the file again with the Attach button.');
     for (const f of attached) if (!fs.existsSync(f)) throw new Error(`${path.basename(f)} is no longer there.`);
-    return engine.submit(agentId, prompt, attached);
+    return engine.submit(agentId, prompt, attached, hold === true);
   });
   handle('stop', (taskId) => engine.stop(taskId));
   handle('answer', (id, decision) => engine.answer(id, decision));

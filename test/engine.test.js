@@ -62,9 +62,91 @@ test('stop works while queued, running and waiting', async () => {
 test('a failing agent does not block the queue', async () => {
   let n = 0;
   const { e } = make(undefined, async () => { if (n++ === 0) throw new Error('boom'); return { text: 'ok' }; });
-  const a = e.submit('web', 'x'), b = e.submit('web', 'y');
-  await until(() => task(e, b).status === 'done');
-  assert.equal(task(e, a).status, 'failed'); assert.equal(task(e, a).error, 'boom');
+  const a = e.submit('web', 'x'), b = e.submit('web', 'y'), c = e.submit('posts', 'z');
+  await until(() => task(e, c).status === 'done'); // others go on
+  assert.equal(task(e, a).status, 'failed'); assert.equal(task(e, a).error, 'boom'); assert.equal(task(e, b).status, 'queued');
+  e.continueQueue('web'); await until(() => task(e, b).status === 'done');
+});
+
+/** An engine whose tasks run until the test ends them. */
+const byHand = (dir) => {
+  const open = {}, order = [];
+  const r = make(dir, ({ task: t, controller }) => new Promise((done, fail) => { order.push(t.prompt); open[t.prompt] = { done: () => done({ text: 'ok' }), fail: () => fail(new Error('boom')) }; controller.signal.addEventListener('abort', () => fail(new Error('stopped'))); }));
+  const { waitingTasks } = require('../src/main/queue');
+  return { ...r, open, order, line: (id) => waitingTasks(r.e.tasks, id).map((t) => t.prompt), end: async (p, how = 'done') => { const t = r.e.tasks.find((x) => x.prompt === p); open[p][how](); await until(() => t.endedAt); await new Promise((ok) => setImmediate(ok)); } };
+};
+
+test('queue: a busy agent takes tasks in order, with their text and files, and they can be moved, edited and cancelled', async () => {
+  const { placeOf } = require('../src/main/queue'), q = byHand(), { e } = q;
+  const [, b, c, d] = ['a', 'b  two\nlines', 'c', 'd'].map((p) => e.submit('web', p, p === 'c' ? ['/x/one.txt'] : []));
+  assert.deepEqual(q.order, ['a']); assert.equal(placeOf(e.tasks, task(e, c)), 2); assert.deepEqual(task(e, c).attached, ['/x/one.txt']); assert.equal(task(e, b).prompt, 'b  two\nlines');
+  e.moveTask(d, -1); e.moveTask(d, -1); e.moveTask(d, -1); assert.deepEqual(q.line('web'), ['d', 'b  two\nlines', 'c']); e.moveTask(d, 1); e.moveTask(c, 1); assert.deepEqual(q.line('web'), ['b  two\nlines', 'd', 'c']);
+  e.editTask(b, ' B '); assert.throws(() => e.editTask(b, ' '), /empty/); assert.throws(() => e.editTask(b, 'x'.repeat(20001)), /too long/); e.stop(d); assert.equal(task(e, d).status, 'stopped');
+  await q.end('a'); assert.deepEqual(q.order, ['a', 'B']); assert.throws(() => e.editTask(b, 'late'), /has started/); assert.throws(() => e.holdTask(b), /has started/);
+  await q.end('B'); await q.end('c'); assert.deepEqual(q.order, ['a', 'B', 'c']); assert.deepEqual(e.paused, {});
+});
+
+test('queue: the limit in Settings still counts, and waiting tasks do not', async () => {
+  const q = byHand(), { e } = q; e.setSettings({ maxParallel: 1 });
+  e.submit('web', 'a'); e.submit('web', 'b'); e.submit('posts', 'c', [], true); e.submit('research', 'd');
+  assert.deepEqual(q.order, ['a']); await q.end('a'); assert.deepEqual(q.order, ['a', 'b']); await q.end('b'); assert.deepEqual(q.order, ['a', 'b', 'd']); await q.end('d');
+  assert.equal(e.busy(), null); assert.deepEqual(q.line(), ['c']); // a held task does not block an update
+});
+
+test('queue: a held task never starts until it is released, and the others pass it', async () => {
+  const { placeOf } = require('../src/main/queue'), q = byHand(), { e } = q, h = e.submit('web', 'held', [], true);
+  assert.equal(task(e, h).status, 'queued'); const a = e.submit('web', 'a'), b = e.submit('web', 'b'); assert.equal(task(e, a).status, 'running'); assert.equal(placeOf(e.tasks, task(e, h)), 0); assert.equal(placeOf(e.tasks, task(e, b)), 1);
+  e.holdTask(b); await q.end('a'); e.setSettings({ maxParallel: 4 }); assert.deepEqual(q.order, ['a']);
+  e.releaseTask(b); assert.deepEqual(q.order, ['a', 'b']); await q.end('b'); e.releaseTask(h); assert.deepEqual(q.order, ['a', 'b', 'held']); await q.end('held');
+});
+
+test('queue: after a failed or stopped task the rest waits for Continue', async () => {
+  const q = byHand(), { e } = q; let told = 0; e.on('paused', () => told++);
+  const a = e.submit('web', 'a'); e.submit('web', 'b'); e.submit('web', 'c'); const p = e.submit('posts', 'p'); void p;
+  await q.end('a', 'fail'); assert.equal(e.snapshot().paused.web.why, 'failed'); assert.equal(told, 1); assert.deepEqual(q.order, ['a', 'p']);
+  e.keepWaiting('web'); assert.equal(e.paused.web.quiet, true); await q.end('p'); assert.deepEqual(q.line('web'), ['b', 'c']); // still waiting
+  e.submit('web', 'd'); assert.equal(e.paused.web.quiet, false); assert.deepEqual(q.order, ['a', 'p']);
+  e.continueQueue('web'); assert.equal(q.order.at(-1), 'b'); e.stop(e.tasks.find((t) => t.prompt === 'b').id); await until(() => e.paused.web); assert.equal(e.paused.web.why, 'stopped');
+  for (const t of e.tasks.filter((x) => x.status === 'queued')) e.stop(t.id); assert.deepEqual(e.paused, {}); // nothing left to ask about
+  e.submit('web', 'fresh'); assert.equal(q.order.at(-1), 'fresh'); await q.end('fresh', 'fail'); assert.deepEqual(e.paused, {}); assert.equal(task(e, a).status, 'failed');
+});
+
+test('queue: the App builder asks before every next task', async () => {
+  const q = byHand(), { e } = q, id = e.addPreset('builder');
+  for (const p of ['a', 'b', 'c']) e.submit(id, p);
+  await q.end('a'); assert.equal(e.paused[id].why, 'next'); assert.deepEqual(q.order, ['a']);
+  e.continueQueue(id); await q.end('b'); assert.equal(e.paused[id].why, 'next'); assert.deepEqual(q.order, ['a', 'b']);
+  e.continueQueue(id); await q.end('c'); assert.deepEqual(e.paused, {}); e.submit(id, 'd'); assert.equal(q.order.at(-1), 'd'); await q.end('d');
+});
+
+test('queue: after a restart everything is still there, paused, and nothing starts before Resume', async () => {
+  const q = byHand(), { e, dir } = q, builder = e.addPreset('builder');
+  const a = e.submit('web', 'a'); e.submit('web', 'b', ['/x/one.txt']); e.submit('web', 'c'); e.submit('posts', 'h', [], true); e.submit(builder, 'x'); e.submit(builder, 'y'); e.close();
+  const r = byHand(dir), f = r.e; assert.equal(task(f, a).status, 'interrupted'); assert.deepEqual(r.line('web'), ['b', 'c']); assert.deepEqual(r.e.tasks.find((t) => t.prompt === 'b').attached, ['/x/one.txt']); assert.equal(f.tasks.find((t) => t.prompt === 'h').hold, true);
+  assert.deepEqual(Object.values(f.paused).map((p) => p.why), ['restart', 'restart', 'restart']); f.setSettings({ maxParallel: 4 }); f.submit('web', 'd'); assert.deepEqual(r.order, []);
+  f.submit('research', 'other'); assert.deepEqual(r.order, ['other']); // an agent with nothing waiting works as always
+  f.resumeQueue(); assert.deepEqual(r.order, ['other', 'b']); assert.equal(f.paused[builder].why, 'next'); assert.equal(f.tasks.find((t) => t.prompt === 'h').status, 'queued');
+  await r.end('b', 'fail'); assert.equal(f.paused.web.why, 'failed'); f.close();
+  const g = byHand(dir); assert.deepEqual(g.e.paused.web, { why: 'restart', then: 'failed' }); g.e.resumeQueue('web'); assert.equal(g.e.paused.web.why, 'failed'); assert.deepEqual(g.order, []); g.e.continueQueue('web'); assert.deepEqual(g.order, ['c']); g.e.close();
+});
+
+test('queue: tasks of a removed agent are kept as held until another agent is picked', async () => {
+  const q = byHand(), { e, dir } = q, id = e.addPreset('exams'); e.submit(id, 'a'); const b = e.submit(id, 'b', ['/x/one.txt']), c = e.submit(id, 'c');
+  assert.throws(() => e.removeAgent(id), /still has work/); await q.end('a', 'fail'); e.removeAgent(id); assert.deepEqual(e.paused, {});
+  assert.deepEqual([task(e, b).hold, task(e, b).lost], [true, 'Exam and quiz maker']); assert.throws(() => e.releaseTask(b), /Pick another agent/); assert.equal(e.tasks.length, 2);
+  const f = byHand(dir), g = f.e; assert.equal(g.tasks.length, 2); assert.deepEqual(g.paused, {}); assert.throws(() => g.assignTask(b, 'nobody'));
+  g.assignTask(b, 'posts'); assert.deepEqual([task(g, b).agentId, task(g, b).hold, task(g, b).lost, task(g, b).brain.provider], ['posts', true, undefined, 'claude']); assert.deepEqual(task(g, b).attached, ['/x/one.txt']); assert.deepEqual(f.order, []);
+  g.releaseTask(b); assert.deepEqual(f.order, ['b']); await f.end('b'); g.stop(c); assert.equal(task(g, c), undefined); assert.throws(() => g.assignTask(b, 'web'), /not waiting/);
+});
+
+test('queue: jobs from the Instructor pass pauses and holds, and cannot be held themselves', async () => {
+  let fail = true, reply; const seen = [];
+  const { e } = make(undefined, async ({ agent, task: t, on }) => { if (agent.lead) { reply = await on.handOut([{ agent: 'Zara', task: 'job 1' }, { agent: 'Zara', task: 'job 2' }]); return { text: 'ok' }; } seen.push(t.prompt); if (fail) { fail = false; throw new Error('boom'); } return { text: `did ${t.prompt}` }; });
+  const boss = e.addPreset('boss'); e.submit('web', 'first'); const mine = e.submit('web', 'mine'); await until(() => e.paused.web);
+  const id = e.submit(boss, 'go'); await until(() => e.tasks.some((t) => t.prompt === 'job 2')); const kid = e.tasks.find((t) => t.prompt === 'job 2');
+  if (kid.status === 'queued') assert.throws(() => e.holdTask(kid.id), /not waiting/);
+  await until(() => task(e, id).status === 'done'); assert.match(reply, /did job 1[^]*did job 2/); assert.deepEqual(seen, ['first', 'job 1', 'job 2']); assert.equal(task(e, mine).status, 'queued');
+  e.continueQueue('web'); await until(() => task(e, mine).status === 'done');
 });
 
 test('restart keeps history and names, and marks cut-off work without rerunning it', async () => {
@@ -453,6 +535,27 @@ test('routines: kept when their agent is removed, and the starter follows the In
   s.e.removeAgent(boss); assert.equal(starter(), undefined); const again = s.e.addPreset('boss'); assert.equal(starter().agentId, again);
   s.e.saveRoutine({ ...starter(), name: 'My poster' }); assert.deepEqual(s.e.routineList().map((r) => r.name), ['My poster']); assert.deepEqual(make(s.dir).e.routineList().map((r) => r.name), ['My poster']);
   const t = make(); t.e.addPreset('boss'); t.e.deleteRoutine('starter'); assert.equal(make(t.dir).e.routineList().length, 0);
+});
+
+test('work places: half a second to light up, two seconds lit at least, no flicker', () => {
+  const { Presence } = require('../src/main/presence'), dt = 1 / 100, near = (a, b) => assert.ok(Math.abs(a - b) < 0.03, `${a} is not ${b}`);
+  const go = (p, here, s) => { let low = 1, high = 0; for (let i = 0; i < Math.round(s / dt); i++) { const v = p.step(here, dt); low = Math.min(low, v); high = Math.max(high, v); } return { low, high }; };
+  const p = new Presence(); assert.equal(go(p, false, 5).high, 0); // nobody there, no light
+  go(p, true, 0.25); near(p.level, 0.5); go(p, true, 0.27); assert.equal(p.level, 1); assert.equal(go(p, true, 30).low, 1);
+  go(p, false, 0.25); near(p.level, 0.5); go(p, false, 0.3); assert.equal(p.level, 0); assert.equal(go(p, false, 5).high, 0);
+  const q = new Presence(); q.step(true, dt); go(q, false, 0.52); assert.equal(q.level, 1); assert.equal(go(q, false, 1.9).low, 1); go(q, false, 0.7); assert.equal(q.level, 0); // a very short visit
+  const r = new Presence(); go(r, true, 3); let low = 1; for (let i = 0; i < 20; i++) low = Math.min(low, go(r, i % 2 === 1, 0.1).low); assert.ok(low > 0.75); // in and out quickly
+  const slow = new Presence(); for (let i = 0; i < 40; i++) { const v = slow.step(i < 20, 0.1); assert.ok(v >= 0 && v <= 1); } assert.equal(slow.level, 0);
+});
+
+test('work places: only agents who have arrived count, and only a wait for an OK leads to the front desk', async () => {
+  const { agentsAt } = require('../src/main/presence'), { stationForTool } = require('../src/main/engine'), at = (o) => ({ place: 'library', path: [], ...o });
+  assert.equal(agentsAt([at()], 'library').length, 1); assert.equal(agentsAt([at({ path: [{}] })], 'library').length, 0); // on the way, or already leaving
+  assert.equal(agentsAt([at({ place: 'pool' })], 'library').length, 0); assert.equal(agentsAt([at({ fixed: 'duck' })], 'library').length, 0); assert.equal(agentsAt(new Map([[1, at()], [2, at()]]).values(), 'library').length, 2);
+  for (const tool of ['Read', 'Write', 'Bash', 'WebSearch', 'AnythingElse', 'mcp__resort__make_image']) assert.notEqual(stationForTool(tool), 'desk');
+  const { e } = make(undefined, async ({ on }) => { await on.approve('Bash', { command: 'a' }, 'a'); return { text: 'ok' }; }), id = e.submit('web', 'x');
+  await until(() => e.approvals.size === 1); assert.equal(e.stations.web.station, 'desk'); e.answer([...e.approvals.keys()][0], 'allow'); assert.notEqual(e.stations.web?.station, 'desk');
+  await until(() => task(e, id).status === 'done'); assert.equal(e.stations.web, undefined);
 });
 
 test('one OK for publishing covers one time only, and the planner gets facts without its own tasks', async () => {

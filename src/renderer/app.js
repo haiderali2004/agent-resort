@@ -3,6 +3,8 @@ import { BINS } from '../main/file-kinds.js';
 import { betterAgent, joinDrafts } from '../main/better-agent.js';
 import { openBin, refresh, setupFiles } from './files.js';
 import { saveTask, setupRoutines } from './routines.js';
+import { openQueue, placeText, queueCards, refreshQueue, setupQueue } from './queue.js';
+import { waitingTasks } from '../main/queue.js';
 
 const $ = (s) => document.querySelector(s);
 const el = (tag, props = {}, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids.filter((k) => k != null)); return n; };
@@ -30,9 +32,9 @@ const tasksOf = (id) => state.tasks.filter((t) => t.agentId === id);
 function doing(id) {
   const ts = tasksOf(id), now = ts.find((t) => t.status === 'running' || t.status === 'waiting');
   if (now) return { kind: now.status, text: state.stations[id]?.label || 'Working' };
-  const queued = ts.filter((t) => t.status === 'queued').length;
-  if (queued) return { kind: 'queued', text: 'Waiting for a turn' };
-  const last = ts[0];
+  const queued = ts.filter((t) => t.status === 'queued' && !t.hold);
+  if (queued.length) return { kind: 'queued', text: state.paused[id] && !queued.some((t) => t.parentId) ? 'Tasks paused' : 'Waiting for a turn' };
+  const last = ts.reduce((a, t) => ((t.endedAt || 0) > (a?.endedAt || 0) ? t : a), null);
   if (last && Date.now() - last.endedAt < 25000) {
     if (last.status === 'done') return { kind: 'done', text: 'Finished' };
     if (last.status === 'failed') return { kind: 'failed', text: 'Hit a problem' };
@@ -82,7 +84,7 @@ function drawCrew() {
 
 let approvalKey = '';
 function drawApprovals() {
-  const key = state.approvals.map((a) => a.id).join(); if (key === approvalKey) return; approvalKey = key;
+  const cards = queueCards(), key = [...state.approvals.map((a) => a.id), ...cards.map((c) => c.key)].join('|'); if (key === approvalKey) return; approvalKey = key;
   $('#approvals').replaceChildren(...state.approvals.map((p) => {
     const a = agentOf(p.agentId), command = /^(Bash|PowerShell)$/.test(p.tool);
     const say = (d) => act(async () => { await window.resort.answer(p.id, d); });
@@ -93,7 +95,7 @@ function drawApprovals() {
       el('p', { textContent: why }), el('pre', { textContent: p.detail, tabIndex: 0 }),
       el('div', { className: 'row' }, el('button', { className: 'go', textContent: ask.yes || 'Allow once', onclick: say('allow') }), el('button', { textContent: 'No', onclick: say('deny') }),
         ask.once ? null : el('button', { textContent: ask.more ? ask.more : command ? 'Allow all commands for this task' : 'Allow all like this for this task', onclick: say('allow-task') })));
-  }));
+  }), ...cards.map((c) => c.make()));
 }
 
 function drawWho() {
@@ -138,12 +140,13 @@ function drawWho() {
 function duration(t) { const s = Math.max(0, Math.round(((t.endedAt || Date.now()) - t.startedAt) / 1000)); return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${s % 60}s`; }
 
 function taskView(t) {
-  const live = LIVE.has(t.status), meta = el('div', { className: 'meta' }, el('span', { className: 'status ' + t.status, textContent: STATUS[t.status] }));
+  const live = LIVE.has(t.status), meta = el('div', { className: 'meta' }, el('span', { className: 'status ' + t.status, textContent: t.status === 'queued' ? placeText(state, t) : STATUS[t.status] }));
   if (t.startedAt && t.status !== 'interrupted') { const d = el('span', { textContent: duration(t) }); if (live) d.dataset.live = t.id; meta.append(d); }
   if (t.askedBy) meta.append(el('span', { textContent: `Asked by ${t.askedBy}` }));
   if (t.mode === 'practice') meta.append(el('span', { textContent: 'Practice' }));
   else if (t.brain && t.brain.provider !== 'claude') meta.append(el('span', { textContent: 'Free model' }));
-  meta.append(live ? el('button', { textContent: t.status === 'queued' ? 'Cancel' : 'Stop', onclick: act(() => window.resort.stop(t.id)) })
+  const hold = t.status === 'queued' && !t.parentId ? el('button', { textContent: t.hold ? 'Release' : 'Hold', onclick: act(() => window.resort.queue(t.hold ? 'releaseTask' : 'holdTask', t.id)) }) : null;
+  meta.append(live ? el('span', { className: 'pair' }, hold, el('button', { textContent: t.status === 'queued' ? 'Cancel' : 'Stop', onclick: act(() => window.resort.stop(t.id)) }))
     : t.status !== 'done' ? el('button', { textContent: 'Try again', onclick: act(() => window.resort.submit(t.agentId, t.prompt, t.attached || [])) }) : el('button', { className: 'save-routine', textContent: 'Save as routine', onclick: () => saveTask(t) }));
   const box = el('article', { className: 'task' }, el('h3', { textContent: t.prompt }), t.attached?.length ? el('p', { className: 'with', textContent: `With ${t.attached.map(fileName).join(', ')}` }) : '', meta);
   const log = () => el('ul', { className: 'log' }, ...t.log.map((l) => el('li', { className: l.kind, textContent: l.text })));
@@ -167,7 +170,9 @@ function taskView(t) {
 
 let feedKey = '';
 function drawFeed(jump) {
-  const ts = tasksOf(selected).slice().reverse(), key = selected + agentOf(selected).name + ts.map((t) => t.id + t.status + (t.log.at(-1)?.at || '') + t.log.length).join();
+  // What waits comes last, in the order it will start. The rest is in the order it started.
+  const mine = tasksOf(selected).slice().reverse(), at = (t) => t.startedAt || t.endedAt || t.createdAt, ts = [...mine.filter((t) => t.status !== 'queued').sort((a, b) => at(a) - at(b)), ...mine.filter((t) => t.status === 'queued')];
+  const key = selected + agentOf(selected).name + ts.map((t) => t.id + (t.status === 'queued' ? placeText(state, t) + t.prompt : t.status) + (t.log.at(-1)?.at || '') + t.log.length).join();
   if (key === feedKey && !jump) return; feedKey = key;
   const f = $('#feed'), atEnd = f.scrollHeight - f.scrollTop - f.clientHeight < 60, a = agentOf(selected);
   f.replaceChildren(...(ts.length ? ts.map(taskView) : [el('p', { className: 'empty', textContent: `${a.name} has no tasks yet. ${a.hint}, and watch the island.` })]));
@@ -257,7 +262,17 @@ function syncPeople() {
   if (!agentOf(selected)) { selected = now[0].id; $('#prompt').value = drafts[selected] || ''; world.select(selected, false); }
 }
 
-function draw(jump) { syncPeople(); drawTop(); drawCrew(); drawApprovals(); drawWho(); drawFit(); drawFeed(jump); for (const a of active()) world.go(a.id, state.stations[a.id]?.station || 'pool'); flyDrones(); flyPigeons(); refresh(state.bins.rev); }
+function draw(jump) { syncPeople(); drawTop(); drawCrew(); drawApprovals(); drawWho(); drawFit(); drawFeed(jump); for (const a of active()) world.go(a.id, state.stations[a.id]?.station || 'pool'); flyDrones(); flyPigeons(); refresh(state.bins.rev); drawQueue(); }
+
+let keepTag = null, said = '', noted = null; // noted: the task just sent, while the line under the box says where it stands
+function drawQueue() {
+  const ids = waitingTasks(state.tasks).map((t) => t.id), n = ids.length;
+  world.keeper.show(ids, (id) => { const t = state.tasks.find((x) => x.id === id); return t?.startedAt && t.agentId; });
+  keepTag?.setAttribute('aria-label', `Queue keeper, ${n} waiting ${n === 1 ? 'task' : 'tasks'}`); refreshQueue();
+  if (!noted) return; const note = $('#ask-note'), t = state.tasks.find((x) => x.id === noted), on = t?.status === 'queued' && t.agentId === selected;
+  if (note.textContent && note.textContent !== said) { noted = null; return; } // something newer is written there
+  note.textContent = said = on ? placeText(state, t) : ''; if (!on) noted = null;
+}
 
 let lastDelivery = null; const onTheWay = {}, binTags = new Map(), calm = matchMedia('(prefers-reduced-motion: reduce)');
 /** The files are already on record. Each bin's number waits for the pigeon, and is simply right after a restart. */
@@ -280,7 +295,7 @@ function setupBins() {
     $('#bins').append(name, count); const at = world.delivery.bins[i].at; binTags.set(id, { name, count, top: at.clone().add({ x: 0.1, y: 0, z: i % 2 ? 2.95 : 1.2 }), low: at.clone().add({ x: 0.62, y: 1.45, z: 0.5 }) });
   });
   world.delivery.onArrive = (f) => { if (!f.isNew) return; onTheWay[f.bin]--; drawBins(); const c = binTags.get(f.bin).count; c.classList.remove('up'); void c.offsetWidth; c.classList.add('up'); };
-  world.delivery.setStill(calm.matches); calm.onchange = () => world.delivery.setStill(calm.matches);
+  world.setStill(calm.matches); calm.onchange = () => world.setStill(calm.matches);
 }
 const pickBin = act((id) => openBin(id));
 
@@ -320,7 +335,7 @@ function openMaker(a) {
   brain.onchange = limit; limit();
   const remove = $('#m-remove'); remove.hidden = !a; remove.textContent = 'Remove agent';
   remove.onclick = async () => {
-    if (remove.textContent === 'Remove agent') { remove.textContent = 'Yes, remove it'; $('#m-error').textContent = `${a.name} and its task history will go. Files in its folder stay.`; return; }
+    if (remove.textContent === 'Remove agent') { remove.textContent = 'Yes, remove it'; $('#m-error').textContent = `${a.name} and its task history will go. Files in its folder stay${waitingTasks(state.tasks, a.id).length ? ', and its waiting tasks are held for another agent' : ''}.`; return; }
     try { await window.resort.removeAgent(a.id); $('#maker').close(); } catch (e) { $('#m-error').textContent = e.message; remove.textContent = 'Remove agent'; }
   };
   $('#maker-form').onsubmit = async (e) => {
@@ -341,6 +356,7 @@ function drawLabels() {
   for (const [n, s] of signs) put(n, world.project(s.at), '-50%');
   const placed = [];
   for (const b of binTags.values()) { const at = world.project(b.top); put(b.name, at, '-50%'); if (at.on) placed.push({ x: at.x, y: at.y + 13, half: b.name.textContent.length * 4 + 10, h: 26 }); put(b.count, world.project(b.low), '-50%'); }
+  put(keepTag, world.project(world.keeper.top), '-50%');
   for (const a of active()) {
     const n = tags.get(a.id), d = doing(a.id), p = world.project(world.headOf(a.id));
     // Tags that would cover each other are stacked. Sizes are estimated, so no layout work per frame.
@@ -357,15 +373,16 @@ async function start() {
   state = await window.resort.state();
   world = new World($('#island'), active());
   for (const s of world.signs) { const n = el('div', { className: 'sign', textContent: s.title }); signs.push([n, s]); $('#labels').append(n); }
-  setupBins(); setupFiles();
-  setupRoutines({ el, state: () => state, reload: async () => { state = await window.resort.state(); draw(); }, show: arrived });
+  const reload = async () => { state = await window.resort.state(); draw(); };
+  setupBins(); setupFiles(); setupRoutines({ el, state: () => state, reload, show: arrived }); setupQueue({ el, state: () => state, reload, toast });
+  keepTag = el('button', { className: 'bin-name', id: 'open-queue', textContent: 'Queue keeper', onclick: openQueue }); keepTag.style.setProperty('--c', '#2fb35f'); $('#bins').append(keepTag);
   selected = active()[0].id; world.select(selected, false); draw(true);
   window.resort.onState((s) => { state = s; draw(); });
 
   const canvas = $('#island'); let down;
   canvas.addEventListener('pointerdown', (e) => { down = [e.clientX, e.clientY]; });
-  canvas.addEventListener('pointerup', (e) => { if (down && Math.hypot(e.clientX - down[0], e.clientY - down[1]) < 5) { const { agent, bin } = world.pick(e.clientX, e.clientY); if (agent) select(agent); else if (bin) pickBin(bin); } });
-  canvas.addEventListener('pointermove', (e) => { const { agent, bin } = e.buttons ? {} : world.pick(e.clientX, e.clientY); canvas.classList.toggle('over', !!(agent || bin)); world.delivery.hover(bin); });
+  canvas.addEventListener('pointerup', (e) => { if (down && Math.hypot(e.clientX - down[0], e.clientY - down[1]) < 5) { const { agent, bin, queue } = world.pick(e.clientX, e.clientY); if (agent) select(agent); else if (bin) pickBin(bin); else if (queue) openQueue(); } });
+  canvas.addEventListener('pointermove', (e) => { const { agent, bin, queue } = e.buttons ? {} : world.pick(e.clientX, e.clientY); canvas.classList.toggle('over', !!(agent || bin || queue)); world.delivery.hover(bin); });
   canvas.addEventListener('pointerleave', () => world.delivery.hover(null));
   new ResizeObserver(() => { world.resize(); world.render(); drawLabels(); }).observe($('#stage'));
 
@@ -386,10 +403,13 @@ async function start() {
     const text = $('#prompt').value.trim(); if (!text) { $('#ask-note').textContent = 'Type your question first.'; $('#prompt').focus(); return; }
     await window.resort.arena(text); $('#ask-note').textContent = 'Copied. Press Ctrl+V in Arena. Chats there can become public.';
   });
-  $('#ask').onsubmit = async (e) => {
-    e.preventDefault(); const box = $('#prompt'), text = box.value.trim(); if (!text) { box.focus(); return; }
-    if (await act(() => window.resort.submit(selected, text, attached))()) { box.value = ''; attached = []; drawAttached(); $('#ask-note').textContent = ''; drawFit(); }
+  const send = async (hold) => {
+    const box = $('#prompt'), text = box.value.trim(); if (!text) { box.focus(); return; }
+    const id = await act(() => window.resort.submit(selected, text, attached, hold))();
+    if (id) { box.value = ''; attached = []; drawAttached(); $('#ask-note').textContent = ''; drawFit(); noted = id; await reload(); }
   };
+  $('#ask').onsubmit = (e) => { e.preventDefault(); send(false); };
+  $('#hold').onclick = () => send(true);
   $('#prompt').onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); $('#ask').requestSubmit(); } };
   setInterval(() => { drawCrew(); for (const n of document.querySelectorAll('[data-live]')) { const t = state.tasks.find((x) => x.id === n.dataset.live); if (t) n.textContent = duration(t); } }, 1000);
 

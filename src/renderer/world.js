@@ -2,8 +2,11 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { Delivery, nearBins } from './delivery.js';
+import { PlaceEffects } from './place-effects.js';
+import { QueueKeeper, nearKeeper } from './queue-keeper.js';
 
-const RING = 11.5, DESK_R = 17.2, SIDE = 3.9, SLOTS = [-0.8, 0.8, -2.4, 2.4];
+const RING = 11.5, DESK_R = 17.2, SIDE = 3.9;
+export const SLOTS = [-0.8, 0.8, -2.4, 2.4];
 const CORNER = new THREE.Vector3(14.4, 0, 14.2), CORNER_FACE = -0.3; // the log keeper's spot, facing the camera and the island
 const deg = (d) => (d * Math.PI) / 180;
 export const PLACES = {
@@ -56,6 +59,7 @@ const thatch = (r, h, y, sides = 4) => { const m = mesh(new THREE.ConeGeometry(r
 const BUILD = {
   library() {
     const g = group(box(7, 3.2, 3.6, '#f7efe0', 0, 1.6, 0), box(7.5, 0.35, 4.1, '#2f7f86', 0, 3.35, 0), box(6, 0.3, 3, '#3b959c', 0, 3.65, 0));
+    const back = mesh(new THREE.BoxGeometry(5.7, 2.5, 0.04), '#f7efe0', 0, 1.6, 1.81, { emissive: '#ffae3d', emissiveIntensity: 0 }); back.userData.inside = true; g.add(back); // lights up behind the books
     const colours = ['#ff7a59', '#f5b82e', '#3aa6a0', '#5b6fc0', '#e4577b'];
     for (const y of [0.75, 1.55, 2.35]) {
       g.add(box(5.6, 0.1, 0.55, '#a9784f', 0, y - 0.32, 1.95));
@@ -70,7 +74,8 @@ const BUILD = {
     lamp.userData.lamp = true; g.add(lamp); return g;
   },
   workshop() {
-    const g = group(box(6.4, 2.9, 3.4, '#ffb08a', 0, 1.45, 0), box(3.6, 2.2, 0.2, '#7a3f2c', 0, 1.1, 1.68));
+    const door = mesh(new THREE.BoxGeometry(3.6, 2.2, 0.2), '#7a3f2c', 0, 1.1, 1.68, { emissive: '#ffa02e', emissiveIntensity: 0 }); door.userData.inside = true;
+    const g = group(box(6.4, 2.9, 3.4, '#ffb08a', 0, 1.45, 0), door);
     for (const s of [-1, 1]) { const r = box(3.9, 0.3, 4, '#e0603f', s * 1.62, 3.45, 0); r.rotation.z = -s * 0.42; g.add(r); }
     for (let i = 0; i < 4; i++) g.add(box(0.18, 0.18, 2.4, i % 2 ? '#c99660' : '#b98659', 2.6, 0.12 + i * 0.19, 2.4));
     g.add(box(0.9, 0.9, 0.9, '#c99660', -2.6, 0.45, 2.3), box(0.6, 0.6, 0.6, '#d9a856', -2.6, 1.2, 2.3)); return g;
@@ -95,7 +100,7 @@ const BENCH = {
   desk: () => group(box(2, 0.95, 0.6, '#2f7f86', 0, 0.47, 0), box(2.2, 0.12, 0.8, '#fff6e6', 0, 1, 0), mesh(new THREE.SphereGeometry(0.14, 10, 6, 0, 7, 0, 1.6), '#f5b82e', 0.6, 1.06, 0)),
 };
 
-function character(a) {
+export function character(a) {
   const root = new THREE.Group(), body = new THREE.Group(); root.add(body);
   const shirt = a.color, skin = a.skin, soft = { flatShading: false };
   const torso = mesh(new THREE.CapsuleGeometry(0.33, 0.42, 5, 14), shirt, 0, 0.95, 0, soft); torso.scale.z = 0.8;
@@ -146,7 +151,7 @@ export class World {
     this.anim = []; this._island(); this.time = 0;
     this.people = new Map();
     agents.forEach((a) => this.add(a));
-    this.delivery = new Delivery(this);
+    this.delivery = new Delivery(this); this.keeper = new QueueKeeper(this);
     this.ray = new THREE.Raycaster();
     this.resize();
   }
@@ -198,25 +203,22 @@ export class World {
       duckG.rotation.y = rider ? face - Math.PI / 2 : -t * 0.13; duckG.rotation.z = Math.sin(t * 1.3) * 0.04;
       if (rider) { rider.m.root.position.copy(duckG.position); rider.m.root.rotation.y = face; } });
 
-    this.signs = [];
+    this.signs = []; const buildings = {};
     for (const [id, p] of Object.entries(PLACES)) {
       const b = BUILD[id](); b.position.copy(spot(p.angle, 21)); b.rotation.y = faceCentre(p.angle); s.add(b);
       const path = box(8, 0.05, SIDE * 2 + 1.1, '#f0d59c', 0, 0.01, 0); path.position.copy(spot(p.angle, 15.9, 0)).setY(0.015); path.rotation.y = -p.angle; path.castShadow = false; s.add(path);
       for (const t of SLOTS) { const k = BENCH[id](); k.position.copy(spot(p.angle, id === 'gazebo' ? DESK_R + 0.95 : DESK_R - 1, t)); k.rotation.y = faceCentre(p.angle); s.add(k); }
-      b.traverse((o) => {
-        if (o.userData.gear) this.anim.push((t) => { o.rotation.y = this._busy('engine') ? t * 2 : t * 0.15; });
-        if (o.userData.lamp) this.anim.push((t) => { o.position.y = 2.1 + Math.sin(t * 1.5) * 0.12; o.material.emissiveIntensity = this._busy('gazebo') ? 1.1 + Math.sin(t * 5) * 0.4 : 0.45; });
-        if (o.userData.blink !== undefined) this.anim.push((t) => { o.material.emissiveIntensity = this._busy('engine') ? 0.6 + 0.5 * Math.sin(t * 6 + o.userData.blink * 2) : 0.35; });
-      });
+      buildings[id] = b;
       this.signs.push({ id, title: p.title, at: spot(p.angle, 21).setY({ desk: 5.7, gazebo: 5.3, engine: 5.9 }[id] || 5.2) });
     }
+    this.effects = new PlaceEffects(this, buildings);
     // Greenery stays clear of buildings and paths.
     const used = Object.values(PLACES).map((p) => p.angle);
     const clear = (a, gap) => used.every((u) => Math.abs(Math.atan2(Math.sin(a - u), Math.cos(a - u))) > gap);
     const palms = [];
-    for (let i = 0; i < 34; i++) { const a = deg(i * 10.6 + rnd() * 4), r = i % 3 ? 22.8 + rnd() * 2.6 : 15.5 + rnd() * 3; if (!clear(a, r > 22 ? 0.23 : 0.36)) continue; if (Math.sin(a) > 0.2 && r < 22) continue; if (Math.sin(a) > 0.55 && (r < 22 || Math.abs(Math.cos(a)) < 0.75)) continue; const p = palm(3.4 + rnd() * 1.9); p.position.copy(polar(a, r)); if (p.position.distanceTo(CORNER) < 6 || nearBins(p.position)) continue; s.add(p); palms.push(p); }
+    for (let i = 0; i < 34; i++) { const a = deg(i * 10.6 + rnd() * 4), r = i % 3 ? 22.8 + rnd() * 2.6 : 15.5 + rnd() * 3; if (!clear(a, r > 22 ? 0.23 : 0.36)) continue; if (Math.sin(a) > 0.2 && r < 22) continue; if (Math.sin(a) > 0.55 && (r < 22 || Math.abs(Math.cos(a)) < 0.75)) continue; const p = palm(3.4 + rnd() * 1.9); p.position.copy(polar(a, r)); if (p.position.distanceTo(CORNER) < 6 || nearBins(p.position) || nearKeeper(p.position)) continue; s.add(p); palms.push(p); }
     this.anim.push((t) => palms.forEach((p, i) => { p.userData.top.rotation.z = Math.sin(t * 0.9 + i) * 0.05; }));
-    for (let i = 0; i < 46; i++) { const a = rnd() * 6.283, r = 14 + rnd() * 9; if ((Math.sin(a) > 0.3 && r < 19) || polar(a, r).distanceTo(CORNER) < 4.6) continue; if (!clear(a, 0.3)) continue; const b = mesh(new THREE.IcosahedronGeometry(0.35 + rnd() * 0.4), ['#5fb866', '#4aa65a', '#74c776'][i % 3]); b.position.copy(polar(a, r, 0.2)); if (nearBins(b.position)) continue; s.add(b); if (i % 2) { const f = mesh(new THREE.IcosahedronGeometry(0.13), ['#ff7a9a', '#fff', '#ffd34d'][i % 3]); f.position.copy(polar(a + 0.02, r - 0.35, 0.65)); s.add(f); } }
+    for (let i = 0; i < 46; i++) { const a = rnd() * 6.283, r = 14 + rnd() * 9; if ((Math.sin(a) > 0.3 && r < 19) || polar(a, r).distanceTo(CORNER) < 4.6) continue; if (!clear(a, 0.3)) continue; const b = mesh(new THREE.IcosahedronGeometry(0.35 + rnd() * 0.4), ['#5fb866', '#4aa65a', '#74c776'][i % 3]); b.position.copy(polar(a, r, 0.2)); if (nearBins(b.position) || nearKeeper(b.position)) continue; s.add(b); if (i % 2) { const f = mesh(new THREE.IcosahedronGeometry(0.13), ['#ff7a9a', '#fff', '#ffd34d'][i % 3]); f.position.copy(polar(a + 0.02, r - 0.35, 0.65)); s.add(f); } }
     // Dock and boat at the front of the island.
     const da = deg(74), dock = new THREE.Group();
     for (let i = 0; i < 9; i++) dock.add(box(2, 0.12, 0.62, i % 2 ? '#c99660' : '#b98659', 0, 0, i * 0.7)); for (const x of [-0.95, 0.95]) for (const z of [0.4, 2.9, 5.4]) dock.add(cyl(0.11, 0.11, 1.8, '#8c6040', x, -0.4, z, 7));
@@ -238,7 +240,8 @@ export class World {
     return [g, u];
   }
 
-  _busy(place) { for (const p of this.people.values()) if (p.place === place && !p.path.length) return true; return false; }
+  /** For people who asked their computer for less motion. */
+  setStill(on) { this.effects.setStill(on); this.delivery.setStill(on); this.keeper.setStill(on); }
 
   // Paths: slot -> side of the bench -> ring road -> side of the next bench -> slot.
   _inPath(p, place) {
@@ -275,7 +278,7 @@ export class World {
     this.time += dt; const t = this.time;
     for (const f of this.anim) f(t);
     for (const p of this.people.values()) this._person(p, dt, t);
-    this._fly(dt, t); this.delivery.step(dt, t);
+    this.effects.step(dt, t); this._fly(dt, t); this.delivery.step(dt, t); this.keeper.step(dt, t);
     if (this.follow) {
       const p = this.people.get(this.follow), k = 1 - Math.exp(-dt * 3.2);
       this.tmp ??= new THREE.Vector3(); const goal = this.tmp.copy(p.m.root.position).setY(1.2);
@@ -391,11 +394,12 @@ export class World {
   select(id, follow) { for (const p of this.people.values()) p.m.ring.visible = p.id === id; if (follow && id) { this.follow = id; this.returning = false; } }
   overview() { this.follow = null; this.returning = true; }
   whereIs(id) { return this.people.get(id)?.m.root.position; }
-  /** What is under the pointer: { agent } or { bin }, whichever is in front. */
+  /** What is under the pointer: { agent }, { bin } or { queue }, whichever is in front. */
   pick(x, y) {
     const r = this.renderer.domElement.getBoundingClientRect();
     this.ray.setFromCamera(new THREE.Vector2(((x - r.left) / r.width) * 2 - 1, -((y - r.top) / r.height) * 2 + 1), this.camera);
-    const who = this.ray.intersectObjects([...this.people.values()].map((p) => p.m.hit), false)[0], bin = this.delivery.pick(this.ray);
+    const who = this.ray.intersectObjects([...this.people.values()].map((p) => p.m.hit), false)[0], bin = this.delivery.pick(this.ray), queue = this.keeper.pick(this.ray);
+    if (queue && !(who?.distance < queue.distance) && !(bin?.distance < queue.distance)) return { queue: true };
     return bin && !(who?.distance < bin.distance) ? { bin: bin.object.userData.binId } : { agent: who?.object.userData.agentId };
   }
   /** The whole island as it looks now, whatever the camera is doing. Returns a picture as a data address. */
