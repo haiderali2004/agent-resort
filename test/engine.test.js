@@ -757,6 +757,51 @@ test('website preview: pictures and videos beside a page are served, links are r
   assert.equal((await get('site/assets/a.png')).headers.get('content-type'), 'image/png'); const v = await get('site/assets/v.mp4', { range: 'bytes=0-3' }); assert.deepEqual([v.status, v.headers.get('content-type'), await v.text()], [206, 'video/mp4', '0123']); s.e.close();
 });
 
+/** The real island code without a screen: just the chairs and the people on them. */
+let islandCode;
+const islandWith = (n) => {
+  if (!islandCode) {
+    const { outputFiles } = require('esbuild').buildSync({ stdin: { contents: "export { World } from './src/renderer/world.js'; export * as THREE from 'three';", resolveDir: path.join(__dirname, '..') }, bundle: true, format: 'cjs', platform: 'node', write: false, logLevel: 'silent' });
+    const mod = { exports: {} }; new Function('module', 'exports', 'require', outputFiles[0].text)(mod, mod.exports, require); islandCode = mod.exports;
+  }
+  const { World, THREE } = islandCode, w = Object.create(World.prototype), hats = ['none', 'hardhat', 'beret', 'explorer', 'cap', 'crown', 'headset'];
+  Object.assign(w, { scene: new THREE.Scene(), people: new Map(), still: false });
+  for (let i = 0; i < n; i++) w.add({ id: `a${i}`, color: '#5fa8e0', skin: '#c98d62', hair: '#2b1d1a', hat: hats[i % hats.length] });
+  const people = [...w.people.values()]; let t = 0;
+  const run = (seconds, each = () => {}) => { for (let i = 0; i < seconds * 60; i++) { t += 1 / 60; for (const p of people) w._person(p, 1 / 60, t); each(); } };
+  /** Every corner of a shape, seen from a part of the chair: y is the height over the middle of that part. */
+  const seen = (o, part) => { o.updateWorldMatrix(true, true); part.updateWorldMatrix(true, false); const out = []; o.traverse((x) => { const at = x.visible && x.geometry?.attributes.position; if (at) for (let i = 0; i < at.count; i++) out.push(part.worldToLocal(new THREE.Vector3().fromBufferAttribute(at, i).applyMatrix4(x.matrixWorld))); }); return out; };
+  const over = (o, part) => { const { width, height, depth } = part.geometry.parameters; return Math.min(...seen(o, part).filter((v) => Math.abs(v.x) < width / 2 && Math.abs(v.z) < depth / 2).map((v) => v.y - height / 2)); };
+  const gaps = (p) => { const [seat, back] = p.chair[0].children, [torso] = p.m.body.children, r = (n) => Math.round(n * 1000) / 1000; return { hips: r(over(torso, seat)), back: r(over(torso, back)), heelL: r(over(p.m.legL.children[1], seat)), heelR: r(over(p.m.legR.children[1], seat)), calves: r(Math.min(over(p.m.legL.children[0], seat), over(p.m.legR.children[0], seat))) }; };
+  return { w, THREE, people, run, seen, gaps };
+};
+
+test('chairs: hips, back and heels touch the chair on all 24, whatever the idle movement, and hats stay clear', () => {
+  const { people, run, seen, gaps } = islandWith(24); assert.equal(new Set(people.map((p) => p.seat)).size, 24);
+  const check = () => { for (const p of people) { const g = gaps(p); for (const [part, gap] of Object.entries(g)) assert.ok(gap <= 0.03 && gap >= -0.02, `chair ${p.seat}, ${part}: ${JSON.stringify(g)}`); } };
+  run(2); check(); for (let i = 0; i < 6; i++) { run(0.7); check(); }
+  for (const p of people) {
+    const [seat, back] = p.chair[0].children, inside = (v, { width, height, depth }) => Math.abs(v.x) < width / 2 && Math.abs(v.z) < depth / 2 && Math.abs(v.y) < height / 2 - 0.02;
+    assert.ok(Math.abs(p.m.body.rotation.x - (back.rotation.x - Math.PI / 2)) < 0.01, 'the back leans like the backrest');
+    for (const part of [seat, back]) assert.ok(!seen(p.m.body, part).some((v) => inside(v, part.geometry.parameters)), `someone sinks into chair ${p.seat}`);
+    assert.ok(!seen(p.m.head, back).some((v) => inside(v, { ...back.geometry.parameters, height: 0.18 })), 'the head and hat stay clear of the backrest');
+    assert.ok(seen(p.m.head, p.chair[1]).every((v) => Math.hypot(v.x, v.z) > 0.15), 'the hat stays clear of the pole');
+  }
+});
+
+test('chairs: sitting down and standing up is smooth, and with fewer animations people are straight in the pose', () => {
+  const { w, THREE, people: [p, lawn], run, seen, gaps } = islandWith(13); const last = w.people.get('a12'); assert.ok(lawn && last.sit.turn, 'the 13th sits on the lawn'); run(0.1); assert.ok(gaps(p).hips <= 0.03, 'in the pose from the first moment');
+  for (const who of [p, last]) {
+    const hip = () => { who.m.root.updateWorldMatrix(true, true); return new THREE.Vector3(0, 0.74, 0).applyMatrix4(who.m.body.matrixWorld); }, seat = who.chair[0].children[0], { width, height, depth } = seat.geometry.parameters;
+    let was = hip(), jump = 0, sunk = 0, lean = who.m.body.rotation.x, turn = 0, where = '';
+    const watch = () => { const now = hip(); jump = Math.max(jump, now.distanceTo(was)); was = now; turn = Math.max(turn, Math.abs(who.m.body.rotation.x - lean)); lean = who.m.body.rotation.x; if (who.lie) /* the walk past the chair is not part of this */ for (const leg of [who.m.legL, who.m.legR]) for (const v of seen(leg, seat)) if (Math.abs(v.x) < width / 2 && Math.abs(v.z) < depth / 2 && v.y > -height / 2 && height / 2 - v.y > sunk) { sunk = height / 2 - v.y; where = `lie ${who.lie.toFixed(4)}, heading ${who.heading}`; } };
+    run(1, watch); w.go(who.id, 'library'); run(12, watch); assert.equal(who.place, 'library'); assert.ok(Math.abs(who.m.body.position.y) < 0.02 && Math.abs(who.m.body.rotation.x) < 0.02, 'stands upright again');
+    w.go(who.id, 'pool'); run(14, watch); assert.equal(who.place, 'pool'); assert.ok(gaps(who).hips <= 0.03);
+    assert.ok(jump < 0.16, `a jump of ${jump}`); assert.ok(turn < 0.12, `a sudden lean of ${turn}`); assert.ok(sunk < 0.05, `legs go ${sunk} into the seat on the way (${where})`);
+  }
+  w.still = true; w.go(p.id, 'library'); run(12); w.go(p.id, 'pool'); let first = null; run(14, () => { if (!first && p.place === 'pool' && !p.path.length) first = gaps(p); }); assert.ok(first && Object.values(first).every((g) => g <= 0.03 && g >= -0.02), JSON.stringify(first));
+});
+
 test('one OK for publishing covers one time only, and the planner gets facts without its own tasks', async () => {
   const fs = require('fs'), os = require('os'), path = require('path'), { Engine } = require('../src/main/engine'), { islandFacts } = require('../src/main/island-facts');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'resort-once-')); let asked = 0;

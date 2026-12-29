@@ -101,10 +101,27 @@ const BENCH = {
   desk: () => group(box(2, 0.95, 0.6, '#2f7f86', 0, 0.47, 0), box(2.2, 0.12, 0.8, '#fff6e6', 0, 1, 0), mesh(new THREE.SphereGeometry(0.14, 10, 6, 0, 7, 0, 1.6), '#f5b82e', 0.6, 1.06, 0)),
 };
 
+// The pool chair, and the parts of a character that touch it. Both are drawn from these numbers, and so is the resting pose.
+const CHAIR = { w: 0.95, seat: { y: 0.36, z: 0.2, h: 0.14, d: 1.7 }, back: { y: 0.66, z: -0.98, h: 0.12, d: 0.95, tilt: 0.85 } };
+const SIZE = 1.22, TORSO = { r: 0.33, len: 0.42, y: 0.95, flat: 0.8 }, LEG = { y: 0.5, r: 0.12 }, SHOE = { r: 0.14, y: -0.42, z: 0.06, h: 0.7, l: 1.4 };
+const SIT = 1.8; // how fast someone sits down and stands up, over the last step beside the chair
+
+/** Lying back in the chair: the back against the backrest, the hips down on the seat, then the legs lowered until the heels touch. */
+const REST = (() => {
+  const { seat, back } = CHAIR, bx = back.tilt - Math.PI / 2, c = Math.cos(bx), s = Math.sin(bx), top = seat.y + seat.h / 2;
+  // The rounded lower end of the torso: its middle is this high over the seat and this far in front of the backrest.
+  const low = TORSO.y - TORSO.len / 2, up = Math.hypot(TORSO.r * c, TORSO.r * TORSO.flat * s) * SIZE, off = TORSO.r * TORSO.flat * SIZE + back.h / 2;
+  const hipY = top + up, hipZ = back.z + (off - (hipY - back.y) * Math.cos(back.tilt)) / Math.sin(back.tilt);
+  const y = hipY / SIZE - low * c, z = hipZ / SIZE - low * s, legUp = y + LEG.y * c - top / SIZE;
+  const heel = (a) => legUp + SHOE.y * Math.cos(a) - SHOE.z * Math.sin(a) - Math.hypot(SHOE.r * SHOE.h * Math.cos(a), SHOE.r * SHOE.l * Math.sin(a)); // height of the heel over the seat
+  let flat = -1.2, high = -2; for (let i = 0; i < 30; i++) { const a = (flat + high) / 2; if (heel(a) > 0) high = a; else flat = a; }
+  return { y, z, bx, lL: flat - bx, lR: flat - bx, aL: -2.7, aR: -2.7, aLz: 0.5, aRz: -0.5, hx: 0.12, hy: 0 };
+})();
+
 export function character(a) {
   const root = new THREE.Group(), body = new THREE.Group(); root.add(body);
   const shirt = a.color, skin = a.skin, soft = { flatShading: false };
-  const torso = mesh(new THREE.CapsuleGeometry(0.33, 0.42, 5, 14), shirt, 0, 0.95, 0, soft); torso.scale.z = 0.8;
+  const torso = mesh(new THREE.CapsuleGeometry(TORSO.r, TORSO.len, 5, 14), shirt, 0, TORSO.y, 0, soft); torso.scale.z = TORSO.flat;
   const head = new THREE.Group(); head.position.y = 1.68;
   head.add(mesh(new THREE.SphereGeometry(0.38, 20, 16), skin, 0, 0, 0, soft));
   const hair = mesh(new THREE.SphereGeometry(0.405, 20, 12, 0, 7, 0, 1.55), a.hair, 0, 0.03, -0.035, soft); hair.rotation.x = -0.28; head.add(hair);
@@ -118,9 +135,9 @@ export function character(a) {
   if (a.hat === 'explorer') head.add(cyl(0.64, 0.64, 0.05, '#e9d2a4', 0, 0.18, 0, 20), mesh(new THREE.SphereGeometry(0.4, 18, 10, 0, 7, 0, 1.5), '#e9d2a4', 0, 0.18, 0, soft), cyl(0.405, 0.405, 0.08, '#2f7f86', 0, 0.24, 0, 20));
   const limb = (x, y, len, r, c, end) => { const p = new THREE.Group(); p.position.set(x, y, 0); p.add(mesh(new THREE.CapsuleGeometry(r, len, 4, 8), c, 0, -len / 2, 0, soft), end); return p; };
   const hand = () => mesh(new THREE.SphereGeometry(0.105, 10, 8), skin, 0, -0.5, 0, soft);
-  const shoe = () => { const s = mesh(new THREE.SphereGeometry(0.14, 10, 8), '#fff', 0, -0.42, 0.06, soft); s.scale.set(1, 0.7, 1.4); return s; };
+  const shoe = () => { const s = mesh(new THREE.SphereGeometry(SHOE.r, 10, 8), '#fff', 0, SHOE.y, SHOE.z, soft); s.scale.set(1, SHOE.h, SHOE.l); return s; };
   const armL = limb(-0.4, 1.24, 0.36, 0.09, shirt, hand()), armR = limb(0.4, 1.24, 0.36, 0.09, shirt, hand());
-  const legL = limb(-0.16, 0.5, 0.3, 0.12, '#2d4356', shoe()), legR = limb(0.16, 0.5, 0.3, 0.12, '#2d4356', shoe());
+  const legL = limb(-0.16, LEG.y, 0.3, LEG.r, '#2d4356', shoe()), legR = limb(0.16, LEG.y, 0.3, LEG.r, '#2d4356', shoe());
   const hammer = group(cyl(0.035, 0.035, 0.5, '#a9784f', 0, 0, 0, 6), box(0.32, 0.15, 0.15, '#8a97a5', 0, 0.26, 0)); hammer.position.set(0, -0.52, 0.18); hammer.rotation.x = Math.PI / 2; armR.add(hammer);
   const book = group(box(0.3, 0.03, 0.4, '#fff', -0.15, 0, 0), box(0.3, 0.03, 0.4, '#fff', 0.15, 0, 0), box(0.64, 0.02, 0.44, '#5b6fc0', 0, -0.03, 0)); book.position.set(0, 1.12, 0.52); book.rotation.x = 0.55;
   for (const o of [smile, ...eyes.children]) o.castShadow = false; // too small to see, and there can be 24 of us
@@ -160,14 +177,14 @@ export class World {
   /** Bring someone to the island, or redraw them where they stand when their look changes. */
   add(a) {
     const old = this.people.get(a.id), m = character(a);
-    m.root.scale.setScalar(1.22);
+    m.root.scale.setScalar(SIZE);
     let p = old; const fixed = a.lead ? 'duck' : a.keeper ? 'corner' : null;
     if (old) { m.root.position.copy(old.m.root.position); m.root.rotation.copy(old.m.root.rotation); m.ring.visible = old.m.ring.visible; this._drop(old); }
     else {
       const used = new Set([...this.people.values()].map((x) => x.seat));
       const seat = fixed ? -1 : Math.max(0, SEATS.findIndex((_, i) => !used.has(i))), sit = SEATS[seat] || { a: 0, r: 0, turn: 0 };
       this.count = (this.count || 0) + 1;
-      p = { id: a.id, fixed, i: this.count, seat, sit, slot: 0, place: 'pool', target: 'pool', path: [], visited: [], dwell: 0, phase: this.count * 1.7, blink: 1 + this.count };
+      p = { id: a.id, fixed, i: this.count, seat, sit, chairAt: polar(sit.a, sit.r), slot: 0, place: 'pool', target: 'pool', path: [], visited: [], dwell: 0, phase: this.count * 1.7, blink: 1 + this.count };
       m.root.position.copy(polar(sit.a, sit.r)); m.root.rotation.y = faceCentre(sit.a) + sit.turn;
       this.people.set(a.id, p);
     }
@@ -233,8 +250,8 @@ export class World {
   }
 
   _lounger({ a, r, turn }, colour) {
-    const back = box(0.95, 0.12, 0.95, colour, 0, 0.66, -0.98); back.rotation.x = 0.85;
-    const g = group(box(0.95, 0.14, 1.7, '#fff', 0, 0.36, 0.2), back, box(0.1, 0.35, 0.1, '#a9784f', -0.38, 0.17, 0.9), box(0.1, 0.35, 0.1, '#a9784f', 0.38, 0.17, 0.9), box(0.1, 0.35, 0.1, '#a9784f', -0.38, 0.17, -0.5), box(0.1, 0.35, 0.1, '#a9784f', 0.38, 0.17, -0.5));
+    const { w, seat: s, back: b } = CHAIR, back = box(w, b.h, b.d, colour, 0, b.y, b.z); back.rotation.x = b.tilt;
+    const g = group(box(w, s.h, s.d, '#fff', 0, s.y, s.z), back, box(0.1, 0.35, 0.1, '#a9784f', -0.38, 0.17, 0.9), box(0.1, 0.35, 0.1, '#a9784f', 0.38, 0.17, 0.9), box(0.1, 0.35, 0.1, '#a9784f', -0.38, 0.17, -0.5), box(0.1, 0.35, 0.1, '#a9784f', 0.38, 0.17, -0.5));
     g.position.copy(polar(a, r)); g.rotation.y = faceCentre(a) + turn; this.scene.add(g);
     const u = group(cyl(0.05, 0.05, 2.6, '#fff', 0, 1.3, 0, 6)); for (let i = 0; i < 8; i++) { const m = mesh(new THREE.ConeGeometry(1.35, 0.6, 3, 1, false, i * Math.PI / 4, Math.PI / 4), i % 2 ? '#fff' : colour, 0, 2.7, 0, { side: THREE.DoubleSide }); u.add(m); }
     u.position.copy(spot(a, turn ? r - 0.6 : r + 0.6, 1.5)); this.scene.add(u);
@@ -370,9 +387,9 @@ export class World {
     if (p.fixed) { this._seated(p, dt, t); return; }
     p.dwell -= dt;
     if (p.path.length || p.dwell <= 0) this._replan(p);
-    let walking = p.path.length > 0, face = null;
+    let walking = p.path.length > 0, face = null; const toChair = () => Math.hypot(pos.x - p.chairAt.x, pos.z - p.chairAt.z);
     if (walking) {
-      let left = p.path.length, move = dt * (left > 14 ? 7.5 : 5.6);
+      let left = p.path.length, move = dt * (!this.still && toChair() < 0.99 ? SIT : left > 14 ? 7.5 : 5.6);
       while (move > 0 && p.path.length) {
         const w = p.path[0], dx = w.v.x - pos.x, dz = w.v.z - pos.z, d = Math.hypot(dx, dz);
         if (d <= move) { pos.x = w.v.x; pos.z = w.v.z; move -= d; p.path.shift(); if (w.k === 'in') p.visited.push(w); }
@@ -382,12 +399,15 @@ export class World {
     }
     const place = walking ? null : p.place; if (place === 'workshop') this._unload(p);
     if (!walking) face = place === 'pool' ? faceCentre(p.sit.a) + p.sit.turn : place === 'bins' ? BINS_FACE : faceCentre(PLACES[place].angle);
+    // From standing beside the chair (0) to lying in it (1), by how far the last step is done.
+    const u = this.still ? +(place === 'pool') : Math.max(0, 1 - toChair()), lie = u * u * (3 - 2 * u), snap = p.posed !== m || (this.still && lie !== p.lie); p.posed = m; p.lie = lie;
+    if (lie) face = faceCentre(p.sit.a) + p.sit.turn;
+    if (snap && face !== null) m.root.rotation.y = face;
     if (face !== null) { let d = face - m.root.rotation.y; d = Math.atan2(Math.sin(d), Math.cos(d)); m.root.rotation.y += d * Math.min(1, dt * 10); }
 
     // Pose targets, eased so every change of activity blends.
     const q = { y: 0, z: 0, bx: 0, aL: 0, aR: 0, aLz: -0.12, aRz: 0.12, lL: 0, lR: 0, hx: 0, hy: 0 }, s = t * 1 + p.phase;
     if (walking) { const w = Math.sin(s * 11); q.aL = w * 0.8; q.aR = -w * 0.8; q.lL = -w * 0.85; q.lR = w * 0.85; q.y = Math.abs(Math.cos(s * 11)) * 0.09; q.bx = 0.08; }
-    else if (place === 'pool') { q.bx = -0.95; q.y = 0.42; q.z = -0.05; q.aL = -2.7; q.aR = -2.7; q.aLz = 0.5; q.aRz = -0.5; q.lL = -0.62; q.lR = -0.62 + Math.sin(s * 1.4) * 0.1; q.hx = 0.35 + Math.sin(s * 0.9) * 0.05; }
     else if (place === 'workshop') { const h = Math.sin(s * 7); q.aR = -1.35 - h * 0.65; q.aL = -0.95; q.bx = 0.12 + h * 0.04; q.hx = 0.22; }
     else if (place === 'library') { q.aL = -1.05; q.aR = -1.05; q.aLz = 0.28; q.aRz = -0.28; q.hx = 0.3; q.hy = Math.sin(s * 1.6) * 0.22; }
     else if (place === 'engine') { q.aL = -1.15 + Math.sin(s * 9) * 0.18; q.aR = -1.15 - Math.sin(s * 9) * 0.18; q.hx = 0.18; q.hy = Math.sin(s * 1.2) * 0.3; }
@@ -395,7 +415,9 @@ export class World {
     else if (place === 'desk') { q.aR = -2.9; q.aRz = 0.35 + Math.sin(s * 9) * 0.38; q.aL = -0.3; q.y = Math.abs(Math.sin(s * 4.5)) * 0.14; q.hy = Math.sin(s * 2) * 0.12; }
     else if (place === 'bins') { q.bx = 0.22; q.hx = 0.3; q.aR = -1.5 + Math.sin(s * 5) * 0.25; q.aL = -1.3 - Math.sin(s * 5) * 0.25; q.hy = Math.sin(s * 1.4) * 0.2; }
     if (p.load) { q.aL = q.aR = -1.2; q.aLz = 0.3; q.aRz = -0.3; }
-    const k = Math.min(1, dt * 14), e = (o, key, v) => { o[key] += (v - o[key]) * k; };
+    // In the chair only the head and arms move, so the hips and heels stay down. On the way in or out the legs go up first, over the edge.
+    if (lie) { for (const key of Object.keys(REST)) q[key] += (REST[key] - q[key]) * (key === 'lL' || key === 'lR' ? Math.min(1, lie * 4) : lie); q.y += Math.sin(Math.PI * Math.sqrt(lie)) * 0.42; q.hx += Math.sin(s * 0.9) * 0.05 * lie; q.aL += Math.sin(s * 1.4) * 0.06 * lie; }
+    const k = snap ? 1 : Math.min(1, dt * (lie ? 30 : 14)), e = (o, key, v) => { o[key] += (v - o[key]) * k; };
     e(m.body.position, 'y', q.y); e(m.body.position, 'z', q.z); e(m.body.rotation, 'x', q.bx);
     e(m.armL.rotation, 'x', q.aL); e(m.armR.rotation, 'x', q.aR); e(m.armL.rotation, 'z', q.aLz); e(m.armR.rotation, 'z', q.aRz);
     e(m.legL.rotation, 'x', q.lL); e(m.legR.rotation, 'x', q.lR); e(m.head.rotation, 'x', q.hx); e(m.head.rotation, 'y', q.hy);

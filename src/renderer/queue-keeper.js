@@ -27,7 +27,7 @@ export class QueueKeeper {
     const visor = { flatShading: false, transparent: true, opacity: 0.88 };
     const brim = mesh(new THREE.CylinderGeometry(0.5, 0.5, 0.05, 24, 1, false, -Math.PI / 2, Math.PI), '#2fb35f', 0, 0.22, 0.14, visor); brim.rotation.x = -0.22; m.head.add(cyl(0.42, 0.425, 0.13, '#1f8a47', 0, 0.2, 0, 22), brim);
     m.body.add(box(0.42, 0.5, 0.06, '#2f7f86', 0, 0.95, 0.26)); // waistcoat
-    m.root.scale.setScalar(1.22); m.root.position.set(0, 0.12, -0.95); m.armL.rotation.set(-1.05, 0, 0.16); m.armR.rotation.set(-1.05, 0, -0.16); g.add(m.root);
+    m.root.scale.setScalar(1.22); m.root.position.set(0, 0.02, -0.95); /* shoes on the grass */ m.armL.rotation.set(-1.05, 0, 0.16); m.armR.rotation.set(-1.05, 0, -0.16); g.add(m.root);
 
     this.slips = Array.from({ length: SLIPS }, (_, i) => { const s = slip(); s.position.set(-1.02 + (i % 5) * 0.51, 1.15, 0.27 + Math.floor(i / 5) * 0.62); s.rotation.y = ((i * 7) % 5 - 2) * 0.05; s.visible = false; g.add(s); return s; });
     this.hit = new THREE.Mesh(new THREE.BoxGeometry(5.2, 3.6, 3.4), new THREE.MeshBasicMaterial({ visible: false })); this.hit.position.set(0.5, 1.7, 0.1); g.add(this.hit);
