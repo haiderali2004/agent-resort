@@ -615,6 +615,56 @@ test('app changes: Unknown when there is no record, and after a restart nothing 
   assert.ok(newer('0.10.0', '0.9.9')); assert.ok(!newer('0.9.0', '0.9.0')); assert.ok(!newer('x', '0.1.0'));
 });
 
+// What the SDK's final message looks like. The cost in it must never be kept.
+const report = (n, more = {}) => ({ type: 'result', duration_ms: 1000 * n, total_cost_usd: 9.99, usage: { input_tokens: n, cache_creation_input_tokens: 2 * n, cache_read_input_tokens: 30 * n, output_tokens: 4 * n }, modelUsage: { 'claude-big': { inputTokens: 5000, outputTokens: 5000, costUSD: 9.99 } }, ...more });
+const usageAt = (play, dir) => {
+  const q = make(dir, async (o) => { o.on.model('claude-big'); await play(o); return { text: 'ok' }; }); q.e.setSettings({ mode: 'live', maxParallel: 4 });
+  q.run = async (id, p = 'Do it') => { const t = task(q.e, q.e.submit(id, p)); await until(() => t.endedAt); return q.e.usage.find((r) => r.id === t.id); }; return q;
+};
+
+test('usage: reads tokens, cache and time from the final report, and no money', () => {
+  const { addReport, summarize } = require('../src/main/usage'), read = (...all) => { const r = {}; for (const m of all) addReport(r, m); return r; };
+  assert.deepEqual(read(report(10)), { tokens: { in: 10, write: 20, read: 300, out: 40 }, ms: 10000 });
+  assert.deepEqual(read({ usage: { input_tokens: 5, cache_read_input_tokens: 7, output_tokens: 2 } }), { tokens: { in: 5, write: 0, read: 7, out: 2 } });
+  for (const none of [undefined, {}, { usage: {} }, { usage: { input_tokens: 0, output_tokens: 0 } }, { usage: { input_tokens: 'x' }, duration_ms: -1 }]) assert.deepEqual(read(none), {});
+  const twice = read(report(1), report(2)); assert.deepEqual(twice, { tokens: { in: 3, write: 6, read: 90, out: 12 }, ms: 3000 });
+  const [t] = summarize([{ ...twice, id: 'a', agentId: 'web', name: 'Zara', title: 't', at: Date.now(), free: false, ended: 'done', endedAt: Date.now() }], 1).claude.tasks; assert.deepEqual([t.in, t.cached, t.out], [9, 90, 12]); // text put into the cache was new, text read from it was not
+});
+
+test('usage: failed, stopped and cut off tasks are kept, with not known when nothing was reported; practice is left out', async () => {
+  const { summarize } = require('../src/main/usage'); let end = 'done';
+  const q = usageAt(async ({ on, controller }) => { if (end === 'hang' || end === 'stop') return new Promise((_, no) => controller.signal.addEventListener('abort', () => no(new Error('stopped')))); if (end !== 'silent') on.usage(report(1)); if (end !== 'done') throw new Error('boom'); });
+  const done = await q.run('web'); assert.deepEqual([done.ended, done.ms, done.tokens.out], ['done', 1000, 4]);
+  end = 'failed'; const failed = await q.run('posts'); assert.deepEqual([failed.ended, failed.tokens.out], ['failed', 4]);
+  end = 'silent'; const silent = await q.run('research'); assert.deepEqual([silent.ended, silent.tokens, silent.ms, silent.model], ['failed', undefined, undefined, 'claude-big']);
+  end = 'stop'; const id = q.e.submit('web', 'x'); await until(() => q.e.usage.length === 4); assert.equal(summarize(q.e.usage, 1).claude.total.tasks, 3); q.e.stop(id); await until(() => q.e.usage[0].ended); assert.deepEqual([q.e.usage[0].ended, q.e.usage[0].tokens], ['stopped', undefined]);
+  q.e.stop(q.e.submit('web', 'never', [], true)); assert.equal(q.e.usage.length, 4); // it never started
+  end = 'done'; q.e.setSettings({ mode: 'practice' }); q.e.submit('web', 'pretend'); await until(() => !q.e.busy()); assert.equal(q.e.usage.length, 4);
+  const { total } = summarize(q.e.snapshot().usage, 1).claude; assert.deepEqual(total, { tasks: 4, unknown: 2, in: 6, cached: 60, out: 8 });
+  // The app closes while one is working.
+  end = 'hang'; q.e.setSettings({ mode: 'live' }); q.e.submit('helper', 'cut'); await until(() => q.e.usage.length === 5); q.e.close(); const saved = fs.readFileSync(path.join(q.dir, 'd.json'), 'utf8'); assert.doesNotMatch(saved, /cost|usd|9\.99/i);
+  const f = make(q.dir).e; assert.equal(f.usage.length, 5); assert.equal(f.usage[0].ended, 'interrupted'); assert.deepEqual(f.usage.at(-1), done); f.close();
+  // Real tasks from before there was a record are listed without numbers.
+  const d = JSON.parse(saved); delete d.usage; fs.writeFileSync(path.join(q.dir, 'd.json'), JSON.stringify(d)); const old = make(q.dir).e; assert.equal(old.usage.length, 5); assert.ok(old.usage.every((r) => !r.tokens && r.ended)); old.close();
+});
+
+test('usage: a job from the Instructor counts once, under the agent that did it, also after that agent is removed', async () => {
+  const { summarize } = require('../src/main/usage');
+  const q = usageAt(async ({ agent, on }) => { if (agent.lead) await on.handOut([{ agent: 'Iris', task: 'one' }, { agent: 'Leo', task: 'two' }]); on.usage(report(agent.lead ? 1 : 100)); });
+  const boss = named(q.e, 'boss', 'Adam'), iris = named(q.e, 'prompts', 'Iris'); q.e.setBrain('helper', { provider: 'zai', model: 'glm-4.7-flash' }); await q.run(boss); await q.run(iris, 'my own');
+  const see = () => summarize(q.e.usage, 7), { claude, free } = see(); const of = (g, id) => g.agents.find((a) => a.agentId === id);
+  assert.deepEqual([of(claude, boss).tasks, of(claude, boss).in, of(claude, iris).tasks, of(claude, iris).in], [1, 3, 2, 600]); assert.deepEqual([claude.total.tasks, claude.total.in], [3, 603]);
+  assert.deepEqual([free.total.tasks, free.total.in, free.agents.map((a) => a.agentId)], [1, 300, ['helper']]); assert.equal(claude.tasks.find((t) => t.title === 'one').by, 'Adam'); assert.equal(claude.tasks.find((t) => t.agentId === boss).gave, true);
+  q.e.removeAgent(iris); assert.equal(see().claude.total.in, 603); assert.equal(of(see().claude, iris).name, 'Iris'); q.e.close();
+});
+
+test('usage: today starts at midnight, 7 days include today, and old records go after a month', () => {
+  const { summarize, trim, cleanUsage } = require('../src/main/usage'), now = new Date(2026, 2, 10, 9, 0).getTime(), at = (...a) => new Date(2026, 2, ...a).getTime();
+  const r = (id, endedAt, more) => ({ id, agentId: 'web', name: 'Zara', title: id, at: endedAt - 5, free: false, ended: 'done', endedAt, tokens: { in: 1, write: 0, read: 0, out: 1 }, ...more }), list = [r('a', at(10, 0, 0)), r('b', at(9, 23, 59)), r('c', at(4, 0, 0)), r('d', at(3, 23, 59)), r('night', at(10, 1), { at: at(9, 22) })];
+  const ids = (days) => summarize(list, days, now).claude.tasks.map((t) => t.id).sort(); assert.deepEqual(ids(1), ['a', 'night']); assert.deepEqual(ids(7), ['a', 'b', 'c', 'night']);
+  assert.deepEqual(trim([r('new', now), r('old', now - 32 * 864e5)], now).map((x) => x.id), ['new']); assert.equal(cleanUsage({ id: 'x' }), null); assert.equal(cleanUsage({ ...r('x', now), tokens: 'broken' }).tokens, undefined);
+});
+
 /** The website agent with its real find_files and use_files tools, and files that other agents made earlier. */
 const siteAt = (put = {}) => {
   const { agentTools } = require('../src/main/agent-tools'), dir = fs.mkdtempSync(path.join(os.tmpdir(), 'resort-site-')), w = path.join(dir, 'w'); let play;

@@ -7,6 +7,7 @@ import { openQueue, placeText, queueCards, refreshQueue, setupQueue } from './qu
 import { waitingTasks } from '../main/queue.js';
 import { filesCard } from './use-files.js';
 import { openChanges, refreshChanges, setupChanges } from './changes.js';
+import { refreshUsage, setupUsage } from './usage.js';
 
 const $ = (s) => document.querySelector(s);
 const el = (tag, props = {}, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids.filter((k) => k != null)); return n; };
@@ -270,7 +271,7 @@ function syncPeople() {
   if (!agentOf(selected)) { selected = now[0].id; $('#prompt').value = drafts[selected] || ''; world.select(selected, false); }
 }
 
-function draw(jump) { syncPeople(); drawTop(); drawCrew(); drawApprovals(); drawWho(); drawFit(); drawFeed(jump); for (const a of active()) world.go(a.id, state.stations[a.id]?.station || 'pool'); carryFiles(); flyDrones(); flyPigeons(); refresh(state.bins.rev); drawQueue(); refreshChanges(); }
+function draw(jump) { syncPeople(); drawTop(); drawCrew(); drawApprovals(); drawWho(); drawFit(); drawFeed(jump); for (const a of active()) world.go(a.id, state.stations[a.id]?.station || 'pool'); carryFiles(); flyDrones(); flyPigeons(); refresh(state.bins.rev); drawQueue(); refreshChanges(); refreshUsage(); }
 
 let keepTag = null, said = '', noted = null; // noted: the task just sent, while the line under the box says where it stands
 function drawQueue() {
@@ -351,7 +352,7 @@ function openMaker(a) {
   brain.onchange = limit; limit();
   const remove = $('#m-remove'); remove.hidden = !a; remove.textContent = 'Remove agent';
   remove.onclick = async () => {
-    if (remove.textContent === 'Remove agent') { remove.textContent = 'Yes, remove it'; $('#m-error').textContent = `${a.name} and its task history will go. Files in its folder stay${waitingTasks(state.tasks, a.id).length ? ', and its waiting tasks are held for another agent' : ''}.${a.builder ? ' The App changes list stays too.' : ''}`; return; }
+    if (remove.textContent === 'Remove agent') { remove.textContent = 'Yes, remove it'; $('#m-error').textContent = `${a.name} and its task history will go. Files in its folder stay${waitingTasks(state.tasks, a.id).length ? ', and its waiting tasks are held for another agent' : ''}. Its numbers on the Usage page stay for a month.${a.builder ? ' The App changes list stays too.' : ''}`; return; }
     try { await window.resort.removeAgent(a.id); $('#maker').close(); } catch (e) { $('#m-error').textContent = e.message; remove.textContent = 'Remove agent'; }
   };
   $('#maker-form').onsubmit = async (e) => {
@@ -390,7 +391,7 @@ async function start() {
   world = new World($('#island'), active());
   for (const s of world.signs) { const n = el('div', { className: 'sign', textContent: s.title }); signs.push([n, s]); $('#labels').append(n); }
   const reload = async () => { state = await window.resort.state(); draw(); };
-  setupBins(); setupFiles(); setupRoutines({ el, state: () => state, reload, show: arrived }); setupQueue({ el, state: () => state, reload, toast }); setupChanges({ el, state: () => state, updateView });
+  setupBins(); setupFiles(); setupRoutines({ el, state: () => state, reload, show: arrived }); setupQueue({ el, state: () => state, reload, toast }); setupChanges({ el, state: () => state, updateView }); setupUsage({ el, state: () => state });
   keepTag = el('button', { className: 'bin-name', id: 'open-queue', textContent: 'Queue keeper', onclick: openQueue }); keepTag.style.setProperty('--c', '#2fb35f'); $('#bins').append(keepTag);
   selected = active()[0].id; world.select(selected, false); draw(true);
   window.resort.onState((s) => { state = s; draw(); });

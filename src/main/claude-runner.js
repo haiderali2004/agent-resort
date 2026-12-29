@@ -104,7 +104,7 @@ function createClaudeRunner({ env, maxTurns = 80, getKey = () => '', findProgram
       try {
         for await (const m of q) {
           if (m.parent_tool_use_id) continue;
-          if (m.type === 'system' && m.subtype === 'init') on.session(m.session_id);
+          if (m.type === 'system' && m.subtype === 'init') { on.session(m.session_id); on.model(m.model); }
           else if (m.type === 'assistant') {
             for (const b of m.message.content) {
               if (b.type === 'text' && b.text.trim()) on.say(b.text.trim());
@@ -122,6 +122,7 @@ function createClaudeRunner({ env, maxTurns = 80, getKey = () => '', findProgram
       } catch (e) {
         if (!final) throw new Error(`${e.message}${stderr ? `\n${stderr.trim()}` : ''}`);
       }
+      finally { if (final) on.usage(final); } // also for a task that failed or was stopped, if the report still came
       if (!final) throw new Error(stderr.trim() || 'Claude Code ended without an answer.');
       if (final.is_error || final.subtype !== 'success') {
         const why = {

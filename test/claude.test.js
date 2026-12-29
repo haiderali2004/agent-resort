@@ -24,11 +24,11 @@ function fakeApi(reply) {
       res.writeHead(200, { 'content-type': 'text/event-stream' });
       const ev = (type, d) => res.write(`event: ${type}\ndata: ${JSON.stringify({ type, ...d })}\n\n`);
       const tool = block.type === 'tool_use';
-      ev('message_start', { message: { id: 'msg_' + Math.random().toString(36).slice(2), type: 'message', role: 'assistant', model: j.model, content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 1, output_tokens: 1 } } });
+      ev('message_start', { message: { id: 'msg_' + Math.random().toString(36).slice(2), type: 'message', role: 'assistant', model: j.model, content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 1, ...block.usage, output_tokens: 1 } } });
       ev('content_block_start', { index: 0, content_block: tool ? { type: 'tool_use', id: 'toolu_' + Math.random().toString(36).slice(2), name: block.name, input: {} } : { type: 'text', text: '' } });
       ev('content_block_delta', { index: 0, delta: tool ? { type: 'input_json_delta', partial_json: JSON.stringify(block.input) } : { type: 'text_delta', text: block.text } });
       ev('content_block_stop', { index: 0 });
-      ev('message_delta', { delta: { stop_reason: tool ? 'tool_use' : 'end_turn', stop_sequence: null }, usage: { output_tokens: 1 } });
+      ev('message_delta', { delta: { stop_reason: tool ? 'tool_use' : 'end_turn', stop_sequence: null }, usage: { output_tokens: block.usage?.output_tokens || 1 } });
       ev('message_stop', {}); res.end();
     });
   });
@@ -135,6 +135,26 @@ test('live instructor: Claude Code really calls the other agents and gets their 
     assert.equal(t.status, 'done', t.error); assert.equal(t.result, 'Iris wrote it.');
     assert.match(answer, /Iris \(Prompt engineer\) finished/); assert.match(answer, /a red barber chair/); assert.match(answer, /Leo \(Free helper\) finished/);
     assert.equal(e.approvals.size, 0);
+  } finally { e.close(); api.server.close(); }
+});
+
+test('usage: what the real program reports, for a continued conversation, a stop, a free model and the Instructor', { timeout: 240000 }, async () => {
+  const usage = { input_tokens: 1000, cache_creation_input_tokens: 2000, cache_read_input_tokens: 30000, output_tokens: 400 }; let mode = 'text';
+  const { api, e } = await setup((j) => {
+    if (/You are the instructor/.test(JSON.stringify(j.system))) return /tool_result/.test(JSON.stringify(j.messages.at(-1))) ? { type: 'text', text: 'ok' } : { type: 'tool_use', name: 'mcp__resort__ask_agents', input: { jobs: [{ agent: 'Zara', task: 'job' }] } };
+    return mode === 'wait' ? { type: 'tool_use', name: 'Bash', input: { command: 'touch q', description: 'x' }, usage } : { type: 'text', text: 'ok', usage };
+  });
+  try {
+    const run = async (id, p) => { const i = e.submit(id, p), t = e.tasks.find((x) => x.id === i); if (mode === 'wait') { await until(() => t.status === 'waiting' || t.error); e.stop(i); } await until(() => t.endedAt); return e.usage.find((r) => r.id === i); };
+    const near = (r, [i, write, read, out]) => assert.deepEqual(r.tokens, { in: i, write, read, out });
+    const one = await run('web', 'one'); near(one, [1000, 2000, 30000, 400]); assert.ok(one.ms > 0); assert.ok(one.model); assert.equal(one.free, false);
+    near(await run('web', 'two'), [1000, 2000, 30000, 400]); // the second report does not hold the first again
+    const free = await run('helper', 'x'); near(free, [1000, 2000, 30000, 400]); assert.equal(free.free, true); assert.equal(free.model, 'glm-4.7-flash');
+    const lead = await run(named(e, 'boss', 'Adam'), 'go'), kid = e.usage.find((r) => r.by === 'Adam'); near(lead, [2, 0, 0, 2]); near(kid, [1000, 2000, 30000, 400]); assert.equal(kid.agentId, 'web');
+    mode = 'wait'; const cut = await run('web', 'stop me'); assert.equal(cut.ended, 'stopped'); 
+    if (cut.tokens) { const n = cut.tokens.read / 30000; near(cut, [1000 * n, 2000 * n, 30000 * n, 400 * n]); } // the report may still come while the program shuts down, and then it counts
+    mode = 'text'; near(await run('web', 'after the stop'), [1000, 2000, 30000, 400]); // nor does it hold what the stopped task used
+    assert.doesNotMatch(JSON.stringify(e.usage), /cost|usd/i);
   } finally { e.close(); api.server.close(); }
 });
 

@@ -130,6 +130,16 @@ The website agent (Zara, whatever you rename her to) can use files your agents m
 - You are warned about pictures over 2 MB and videos over 25 MB.
 - In the preview, a link to a file shows an **Open file** button, because a previewed page may not open anything by itself.
 
+## Usage
+
+**Settings > Usage** shows the tokens and time of your real tasks, today and in the last 7 days, per agent and per task. Claude and the free models are apart.
+
+- The numbers are the ones Claude Code reports when a task ends. "Not known" means it reported none, for example because the task was stopped.
+- **New input** was sent for the first time. **Cached input** is earlier text that was read again; it is listed, but not in the bars.
+- A job from the Instructor counts once, under the agent that did it. The Instructor's time includes waiting for the others.
+- Not counted: Practice tasks, small helper requests Claude Code makes beside the conversation, and pictures and captions made by Cloudflare.
+- It shows no prices and cannot tell how much of your limit is left. The record stays on this computer and goes back a month.
+
 ## Improving the app from inside
 
 **Island planner** looks at a fresh picture of your island and at how you use it, then suggests improvements. Each idea ends with a message you can paste to the App builder.

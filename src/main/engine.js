@@ -14,6 +14,7 @@ const { MAX_ROUTINES, STARTER, cleanRoutine } = require('./routines');
 const { REASONS, waitingTasks } = require('./queue');
 const { MAX_CHANGES, cleanChange, shortLine } = require('./app-changes');
 const { SiteFiles } = require('./site-files');
+const U = require('./usage');
 
 const MAX_LOG = 300;
 const MAX_TASKS = 200;
@@ -95,6 +96,7 @@ class Engine extends EventEmitter {
     this.custom = [];
     this.paused = {}; // agent id -> { why, quiet, then }: its waiting tasks start only after the user says so
     this.changes = []; // what became of each App builder task, newest first
+    this.usage = []; // the numbers the SDK reported for each real task, newest first
     this.routines = [];
     this.starterGone = false; // the starter routine was edited or deleted
     this.briefs = {}; // which version of its instructions each conversation has seen
@@ -105,7 +107,7 @@ class Engine extends EventEmitter {
     this.agents = [...agents, ...this.custom.map(toAgent)].map((a) => ({ ...a, name: this.names[a.id] || a.name }));
     for (const a of this.active()) a.brain = this._validBrain(a, this.brains[a.id]) || (PROVIDERS[a.brain] ? { provider: a.brain, model: PROVIDERS[a.brain].defaultModel } : { provider: 'claude' });
     for (const a of this.active()) fs.mkdirSync(this.cwd(a.id), { recursive: true });
-    this._pauseRestored(); this._findOldChanges();
+    this._pauseRestored(); this._findOldChanges(); this._findOldUsage();
     this.bins = new FileBins({ file: path.join(path.dirname(dataFile), 'files.json'), workspace });
     this._findOldFiles();
   }
@@ -116,6 +118,13 @@ class Engine extends EventEmitter {
     const old = this.tasks.filter((t) => builders.has(t.agentId) && t.startedAt && !have.has(t.id)).map((t) => ({ id: t.id, title: shortLine(t.prompt), at: t.startedAt, unknown: true }));
     if (old.length) this.changes = [...this.changes, ...old].sort((a, b) => b.at - a.at).slice(0, MAX_CHANGES);
   }
+
+  /** Real tasks from before the numbers were kept: listed, with nothing guessed. */
+  _findOldUsage() {
+    const have = new Set(this.usage.map((r) => r.id)), old = this.tasks.filter((t) => t.mode === 'live' && t.startedAt && t.endedAt && !have.has(t.id));
+    if (old.length) this.usage = U.trim([...this.usage, ...old.map((t) => ({ ...this._usageOf(t), ended: t.status, endedAt: t.endedAt }))].sort((a, b) => b.at - a.at));
+  }
+  _usageOf(t) { return { id: t.id, agentId: t.agentId, name: this.agents.find((a) => a.id === t.agentId)?.name || 'An agent', title: shortLine(t.prompt), at: t.startedAt, free: !!t.brain && t.brain.provider !== 'claude', ...(t.askedBy && { by: t.askedBy }) }; }
 
   /** Files from before the bins existed, or from a run that was cut off. Quietly, with no pigeons. */
   _findOldFiles() {
@@ -160,6 +169,7 @@ class Engine extends EventEmitter {
       this.custom = (d.custom || []).filter((c) => /^[a-z0-9-]{3,50}$/.test(c?.id)).flatMap((c) => { try { return [cleanDef(c, c.id)]; } catch { return []; } });
       for (const [id, p] of Object.entries(d.paused || {})) if (REASONS.includes(p?.why)) this.paused[id] = { why: p.why, ...(REASONS.includes(p.then) && { then: p.then }) };
       this.changes = (Array.isArray(d.changes) ? d.changes : []).map(cleanChange).filter(Boolean);
+      this.usage = U.trim((Array.isArray(d.usage) ? d.usage : []).map(U.cleanUsage).filter(Boolean));
       this.starterGone = d.starterGone === true;
       this.routines = (Array.isArray(d.routines) ? d.routines : []).filter((r) => /^[0-9a-f-]{36}$/.test(r?.id)).flatMap((r) => { try { return [cleanRoutine(r, r.id)]; } catch { return []; } });
     } catch {
@@ -177,8 +187,8 @@ class Engine extends EventEmitter {
   save() {
     fs.mkdirSync(path.dirname(this.dataFile), { recursive: true });
     const tmp = this.dataFile + '.tmp';
-    const { settings, sessions, names, brains, notes, custom, briefs, routines, starterGone, paused, changes } = this;
-    fs.writeFileSync(tmp, JSON.stringify({ settings, sessions, names, brains, notes, custom, briefs, routines, starterGone, paused, changes, tasks: this.tasks }));
+    const { settings, sessions, names, brains, notes, custom, briefs, routines, starterGone, paused, changes, usage } = this;
+    fs.writeFileSync(tmp, JSON.stringify({ settings, sessions, names, brains, notes, custom, briefs, routines, starterGone, paused, changes, usage, tasks: this.tasks }));
     fs.renameSync(tmp, this.dataFile);
   }
 
@@ -201,6 +211,7 @@ class Engine extends EventEmitter {
       routines: this.routineList(),
       paused: this.paused,
       changes: this.changes,
+      usage: U.inDays(this.usage, 7),
       workspace: this.workspace,
       stations: { ...this.stations },
       pickups: this.pickups,
@@ -576,6 +587,8 @@ class Engine extends EventEmitter {
     this._place(agent.id, 'gazebo', 'Thinking');
     const change = agent.builder ? { id: task.id, title: shortLine(task.prompt), at: task.startedAt, ...(task.mode === 'practice' && { practice: true }) } : null;
     if (change) this.changes = [change, ...this.changes].slice(0, MAX_CHANGES);
+    const usage = task.mode === 'live' ? this._usageOf(task) : null; // practice work uses nothing
+    if (usage) this.usage = U.trim([usage, ...this.usage]);
     this._changed(true);
 
     const on = {
@@ -594,6 +607,9 @@ class Engine extends EventEmitter {
         change.step = { kind, ...more }; if (kind === 'published') { change.version = more.version; change.publishedAt = Date.now(); }
         this._changed(true);
       },
+      model: (name) => { if (usage && name) usage.model = String(name); },
+      /** The SDK's final message. It covers this agent's own run only: a job given out is a task of its own, with its own report. */
+      usage: (final) => { if (usage) U.addReport(usage, final); },
       team: () => this._team(),
       handOut: (jobs) => this._handOut(task, jobs, ctrl.signal),
       canPaint: () => { task.pictures = (task.pictures || 0) + 1; return task.pictures <= MAX_PICTURES ? null : `This task already made ${MAX_PICTURES} pictures, which is the most for one task.`; },
@@ -677,6 +693,7 @@ class Engine extends EventEmitter {
     delete task.stopRequested; delete task.delegating;
     task.endedAt = Date.now();
     if (change) Object.assign(change, { ended: this.closed ? 'interrupted' : task.status, endedAt: task.endedAt, ...(task.error && { error: shortLine(task.error, 300) }) });
+    if (usage) Object.assign(usage, { ended: this.closed ? 'interrupted' : task.status, endedAt: task.endedAt, ...(task.handouts && { gave: true }) });
     const files = changedFiles(cwd, task.startedAt, Infinity).filter((f) => this._made(agent, f) && !task.handed?.includes(f));
     task.files = files.slice(0, 40);
     this._deliver(agent, files, shortLine(task.prompt));
