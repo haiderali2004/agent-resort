@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { Delivery, ITEMS, nearBins } from './delivery.js';
 import { PlaceEffects } from './place-effects.js';
+import { seatPlan } from '../main/departments.js';
 import { QueueKeeper, nearKeeper } from './queue-keeper.js';
 
 const RING = 11.5, DESK_R = 17.2, SIDE = 3.9;
@@ -22,6 +23,10 @@ const SEATS = [
   ...[240, 270, 300, 210, 330, 180, 0, 150, 30, 120, 60, 90].map((d) => ({ a: deg(d), r: 8.6, turn: 0 })),
   ...[96, 84, 108, 72, 120, 60, 132, 48, 144, 36, 156, 24].map((d) => ({ a: deg(d), r: 15.6, turn: Math.PI })),
 ];
+
+// The same chairs from left to right, so a department can sit side by side.
+const ROWS = { pool: { r: 8.6, half: 15, d: Array.from({ length: 12 }, (_, i) => 120 + i * 30), from: 6.95, to: 10.35 }, lawn: { r: 15.6, half: 6, d: Array.from({ length: 12 }, (_, i) => 156 - i * 12), from: 13.7, to: 17.3 } };
+const chairNo = (row, i) => SEATS.findIndex((s) => s.r === ROWS[row].r && Math.abs(Math.cos(s.a - deg(ROWS[row].d[i])) - 1) < 1e-6);
 
 const mats = new Map();
 const mat = (color, o = {}) => {
@@ -160,7 +165,7 @@ export class World {
     this.camera.position.copy(this.home.pos);
     const c = (this.controls = new OrbitControls(this.camera, canvas));
     c.target.copy(this.home.target); c.enableDamping = true; c.maxPolarAngle = 1.36; c.minDistance = 9; c.maxDistance = 62; c.maxTargetRadius = 18; c.update();
-    c.addEventListener('start', () => { this.follow = null; });
+    c.addEventListener('start', () => { this.follow = null; this.returning = false; });
 
     s.add(new THREE.HemisphereLight('#eafcff', '#e8c98f', 1.45));
     const sun = new THREE.DirectionalLight('#fff0d0', 2.7); sun.position.set(-20, 34, 20); sun.castShadow = true;
@@ -197,6 +202,41 @@ export class World {
     if (p.fixed === 'corner') this.drones = [];
     for (const o of [p.m.root, ...p.chair]) { this.scene.remove(o); o.traverse((n) => n.geometry?.dispose()); }
     p.m.hit.material.dispose(); p.m.ring.material.dispose();
+  }
+
+  /** Seat each department together on its own mat. `teams`: [{ id, color, agents: [ids] }]. Cheap to call when nothing changed. */
+  seat(teams) {
+    const list = teams.map((t) => ({ ...t, agents: t.agents.filter((id) => this.people.has(id) && !this.people.get(id).fixed) })), key = JSON.stringify(list); if (key === this.seated) return; this.seated = key;
+    for (const m of this.mats || []) { this.scene.remove(m); m.geometry.dispose(); } this.mats = []; this.areas = [];
+    const plan = seatPlan(list.map((t) => t.agents.length), list.map((t) => this.sides?.[t.id])); this.sides = Object.fromEntries(plan.map((g) => [list[g.team].id, g.row])); this._standBack(plan.some((g) => g.row === 'lawn'));
+    for (const g of plan) {
+      const team = list[g.team], R = ROWS[g.row], a = deg(R.d[g.from]), b = deg(R.d[g.from + g.size - 1]), edge = deg(R.half) - 0.22 / R.r, lo = Math.min(a, b) - edge, len = Math.abs(b - a) + edge * 2;
+      const arc = (r1, r2, color, y) => { const m = mesh(new THREE.RingGeometry(r1, r2, Math.ceil(len * 12) + 2, 1, -lo - len, len), color, 0, y, 0); m.rotation.x = -Math.PI / 2; m.castShadow = false; this.scene.add(m); this.mats.push(m); };
+      arc(R.from, R.to, `#${new THREE.Color(team.color).lerp(new THREE.Color('#ffffff'), 0.35).getHexString()}`, 0.045); arc(R.to - 0.32, R.to, team.color, 0.055); arc(R.from, R.from + 0.18, team.color, 0.055);
+      const mid = lo + len / 2, front = Math.sin(mid) > 0.3;
+      this.areas.push({ id: team.id, mid, row: g.row, size: g.size, at: polar(mid, g.row === 'lawn' ? R.to + 0.5 : front ? R.to + 0.35 : R.from - 0.4, 0.1) });
+      for (let i = 0; i < g.size; i++) this._give(this.people.get(team.agents[g.first + i]), chairNo(g.row, g.from + i));
+    }
+  }
+  /** With people on the front lawn the camera stands further back, so the cards at the bottom do not cover them. */
+  _standBack(lawn) {
+    if (!this.home || this.wide === lawn) return; this.wide = lawn;
+    this.home.pos.set(0, lawn ? 32 : 27, lawn ? 48 : 41); this.home.target.set(0, 0, lawn ? 0.8 : -2.6); if (!this.follow && !this.view) this.returning = true; this.resize();
+  }
+  /** Another chair for someone. Whoever is resting or walking home is simply there; whoever is at work goes to it later. */
+  _give(p, seat) {
+    if (p.seat === seat) return;
+    p.seat = seat; p.sit = SEATS[seat]; p.chairAt = polar(p.sit.a, p.sit.r);
+    for (const o of p.chair) { this.scene.remove(o); o.traverse((n) => n.geometry?.dispose()); } p.chair = this._lounger(p.sit, p.look.slice(0, 7));
+    const home = p.path.length ? p.heading === 'pool' : p.place === 'pool';
+    if (home) { p.path = []; p.visited = []; p.place = p.heading = 'pool'; p.m.root.position.copy(p.chairAt); p.posed = null; }
+    else if (p.path[0]?.k === 'out' && p.place === 'pool') { p.path = p.path.filter((w) => w.k !== 'out'); p.m.root.position.copy(polar(p.sit.a, RING)); }
+  }
+  /** Fly to a department's place. */
+  visit(id) {
+    const g = this.areas?.filter((x) => x.id === id).sort((a, b) => b.size - a.size)[0]; if (!g) return false; this.follow = null;
+    const lawn = g.row === 'lawn', far = Math.min(!lawn && Math.sin(g.mid) > 0.3 ? 14 : 30, (lawn ? 10 : 11) + g.size * (lawn ? 1.1 : 1.7)), target = polar(g.mid, ROWS[g.row].r, 0.8), out = lawn ? new THREE.Vector3(Math.cos(g.mid), 0, Math.sin(g.mid)) : new THREE.Vector3(-Math.cos(g.mid), 0, -Math.sin(g.mid) + 0.5);
+    this.view = { target, pos: target.clone().add(out.normalize().multiplyScalar(far).setY(far * 0.62)) }; this.returning = true; return true;
   }
 
   _island() {
@@ -311,8 +351,8 @@ export class World {
       this.controls.target.lerp(goal, k);
       this.camera.position.lerp(goal.clone().add(this._viewFrom(p)), k);
     } else if (this.returning) {
-      const k = 1 - Math.exp(-dt * 3.2); this.controls.target.lerp(this.home.target, k); this.camera.position.lerp(this.home.pos, k);
-      if (this.camera.position.distanceTo(this.home.pos) < 0.2) this.returning = false;
+      const k = 1 - Math.exp(-dt * 3.2); const v = this.view || this.home; this.controls.target.lerp(v.target, k); this.camera.position.lerp(v.pos, k);
+      if (this.camera.position.distanceTo(v.pos) < 0.2) this.returning = false;
     }
     this.controls.update();
   }
@@ -426,7 +466,7 @@ export class World {
   }
 
   select(id, follow) { for (const p of this.people.values()) p.m.ring.visible = p.id === id; if (follow && id) { this.follow = id; this.returning = false; } }
-  overview() { this.follow = null; this.returning = true; }
+  overview() { this.view = null; this.follow = null; this.returning = true; }
   whereIs(id) { return this.people.get(id)?.m.root.position; }
   /** What is under the pointer: { agent }, { bin } or { queue }, whichever is in front. */
   pick(x, y) {
@@ -445,6 +485,6 @@ export class World {
   /** Where a point over someone's head (or a sign) lands on screen. */
   project(v) { const r = this.renderer.domElement, q = v.clone().project(this.camera); return { x: ((q.x + 1) / 2) * r.clientWidth, y: ((1 - q.y) / 2) * r.clientHeight, on: q.z < 1 && Math.abs(q.x) < 1.05 && Math.abs(q.y) < 1.05 }; }
   headOf(id) { const p = this.people.get(id); if (p.fixed) return p.m.root.position.clone().setY(p.m.root.position.y + 3); return p.m.root.position.clone().setY(p.place === 'pool' && !p.path.length ? 2.4 : 3.2); }
-  resize() { const c = this.renderer.domElement, w = c.parentElement.clientWidth, h = c.parentElement.clientHeight; if (!w || !h) return; this.renderer.setSize(w, h, false); this.camera.aspect = w / h; this.camera.fov = w / h < 1.25 ? 44 : 36; this.camera.updateProjectionMatrix(); }
+  resize() { const c = this.renderer.domElement, w = c.parentElement.clientWidth, h = c.parentElement.clientHeight; if (!w || !h) return; this.renderer.setSize(w, h, false); this.camera.aspect = w / h; /* wide enough for the whole island in any window */ this.camera.fov = Math.min(48, Math.max(this.wide ? 32 : 36, 2 * Math.atan((this.wide ? 0.45 : 0.52) * h / w) * 180 / Math.PI)); this.camera.updateProjectionMatrix(); }
   render() { this.renderer.render(this.scene, this.camera); }
 }

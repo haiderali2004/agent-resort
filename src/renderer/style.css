@@ -208,3 +208,23 @@ button:disabled { opacity: .5; cursor: default; }
 .about { display: flex; align-items: center; justify-content: space-between; gap: 14px; } .about b { overflow-wrap: anywhere; } .about p { margin: 2px 0 0; color: var(--soft); font-size: 14px; }
 @media (max-width: 1100px) { .file { grid-template-columns: 64px minmax(0, 1fr) 130px 120px; } }
 @media (prefers-reduced-motion: reduce) { .bin-count.up { animation: none; } }
+
+/* Departments */
+#dept-bar { position: absolute; left: 16px; right: 16px; bottom: 98px; display: flex; gap: 8px; align-items: center; } #stage.many #dept-bar { left: 198px; bottom: 90px; }
+#depts { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; padding: 3px; min-width: 0; }
+#depts button { flex: none; display: flex; align-items: center; gap: 6px; border-radius: 999px; background: var(--panel); padding: 5px 12px; font-size: 14px; }
+#depts button[aria-pressed=true] { background: var(--ink); color: #fff; }
+#depts i { width: 11px; height: 11px; border-radius: 50%; background: var(--c); } #depts b { font-size: 12px; font-weight: 700; color: var(--leaf); } #depts [aria-pressed=true] b { color: #9fe8b8; } #depts b.need { background: var(--mango); color: var(--ink) !important; border-radius: 999px; padding: 0 7px; }
+#dept-open { flex: none; background: var(--mango); border-radius: 999px; padding: 5px 13px; font-size: 14px; }
+.area { position: absolute; left: 0; top: 0; will-change: transform; white-space: nowrap; pointer-events: auto; display: flex; gap: 7px; align-items: baseline; font: 600 14px Fredoka, sans-serif; line-height: 1.3; background: var(--c); color: var(--ink); padding: 2px 11px; border-radius: 9px; box-shadow: 0 0 0 2px #fff; }
+.area small { font-size: 12px; font-weight: 500; }
+.in-dept { display: flex; align-items: center; gap: 8px; margin-top: 10px; font-size: 14px; } .in-dept label { font-weight: 700; } .in-dept select { flex: 1; min-width: 0; border: 1px solid #a9c6ca; border-radius: 8px; padding: 5px 8px; background: #fff; }
+#dept { width: min(560px, calc(100vw - 48px)); }
+#dept-top i { width: 20px; height: 20px; border-radius: 7px; background: var(--c); flex: none; } #dept-name { flex: 1; min-width: 0; margin: 0; font: 600 21px Fredoka, sans-serif; color: var(--ink); border: 0; border-bottom: 1px dashed #a9c6ca; border-radius: 0; background: none; padding: 2px 0; }
+#dept-stats, #dept-people { list-style: none; margin: 0; padding: 0; } #dept-stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 14px; }
+#dept-stats li { background: var(--wash); border-radius: 12px; padding: 8px 10px; display: grid; } #dept-stats b { font: 600 22px Fredoka, sans-serif; } #dept-stats span { font-size: 13px; color: var(--soft); }
+#dept-body label { display: block; font-weight: 700; margin: 0 0 5px; } #dept-form { display: block; margin: 0 0 16px; } #dept-form .row { flex-wrap: nowrap; margin-top: 8px; } #dept-form .hint { margin: 0; } #dept-send { flex: none; }
+#dept-body textarea, #dept-body select { width: 100%; border: 1px solid #a9c6ca; border-radius: 10px; padding: 8px 11px; background: #fff; }
+#dept-body h3 { margin: 0 0 4px; } #dept-people { margin-bottom: 14px; }
+#dept-people li { display: grid; grid-template-columns: minmax(0, 1fr) 190px; gap: 10px; align-items: center; border-top: 1px solid var(--line); padding: 5px 0; } #dept-people .none { display: block; color: var(--soft); padding: 10px 0; }
+.person { display: grid; grid-template-columns: 34px minmax(0, 1fr); gap: 0 10px; text-align: left; background: none; padding: 4px 6px; border-radius: 12px; font-weight: 400; } .person .name { font: 600 15px Fredoka, sans-serif; } .person small { color: var(--soft); font-size: 13px; overflow: hidden; text-overflow: ellipsis; } .person small.waiting { color: #7a4d00; font-weight: 700; }

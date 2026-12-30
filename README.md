@@ -155,3 +155,12 @@ The website agent (Zara, whatever you rename her to) can use files your agents m
 - Only code that builds, passes its tests and really starts can be published.
 - To undo an update, ask it to bring back an earlier version. If the app ever does not open, install an older one from the Releases page on GitHub.
 - The code is public, so keep names, keys and client details out of your requests.
+
+## Departments
+
+Agents work in departments, such as Creative studio or Sales. Each department sits together on its own coloured area, and new agents join the one that fits their job.
+
+- The tabs above the agent cards show one department at a time and move the camera there.
+- Click a department's name on the island, or **Open department**, to see who is working, rename it, move agents, or make a new one.
+- **Give this department a task** sends it to the Instructor, who shares it out using only that department.
+- When the whole island is in view, only the names of busy agents show. Point at someone to see their name.

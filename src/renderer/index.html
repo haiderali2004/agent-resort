@@ -25,6 +25,7 @@
   </header>
   <section id="approvals" aria-label="Needs your OK" aria-live="polite"></section>
   <input id="find" type="search" placeholder="Find an agent" aria-label="Find an agent" autocomplete="off" spellcheck="false" hidden>
+  <div id="dept-bar"><div id="depts" role="group" aria-label="Departments"></div><button id="dept-open" hidden>Open department</button></div>
   <nav id="crew" aria-label="Agents"></nav>
 </main>
 <aside id="panel" aria-label="Agent details">
@@ -45,6 +46,7 @@
   <form id="maker-form" novalidate>
     <div class="two"><label>Name<input id="m-name" maxlength="30" autocomplete="off" placeholder="Sana"></label><label>Job<input id="m-job" maxlength="30" autocomplete="off" placeholder="Email writer"></label></div>
     <fieldset><legend>Colour</legend><div id="m-colors"></div></fieldset>
+    <label>Department<select id="m-dept"></select></label>
     <label>Hat<select id="m-hat"><option value="none">No hat</option><option value="cap">Cap</option><option value="hardhat">Hard hat</option><option value="beret">Beret</option><option value="explorer">Explorer hat</option><option value="crown">Crown</option><option value="headset">Headset</option></select></label>
     <label>Instructions<textarea id="m-role" rows="4" maxlength="6000" placeholder="You write short, friendly emails to customers. Always give two versions. Never promise a date."></textarea></label>
     <label>Brain<select id="m-brain"></select></label>
@@ -56,6 +58,17 @@
     <p id="m-error" class="bad" role="alert"></p>
     <div class="row"><button type="submit" class="go" id="m-save"></button><button type="button" id="m-remove">Remove agent</button></div>
   </form>
+</dialog>
+<dialog id="dept" aria-label="Department">
+  <form method="dialog" id="dept-top"><i></i><input id="dept-name" maxlength="24" title="Click to rename" aria-label="Department name" autocomplete="off" spellcheck="false"><button type="submit" class="close" aria-label="Close">Close</button></form>
+  <div id="dept-body">
+    <ul id="dept-stats"></ul>
+    <form id="dept-form"><label for="dept-task">Give this department a task</label><textarea id="dept-task" rows="3" maxlength="19000"></textarea><div class="row"><button type="submit" class="go" id="dept-send">Send task</button><p id="dept-note" class="hint"></p></div></form>
+    <h3>Agents</h3><ul id="dept-people"></ul>
+    <label for="dept-add">Bring someone in</label><select id="dept-add"></select>
+    <p id="dept-bad" class="bad" role="alert"></p>
+    <div class="row"><button type="button" id="dept-new">New department</button><button type="button" id="dept-remove" hidden></button></div>
+  </div>
 </dialog>
 <dialog id="routines" aria-labelledby="routines-title"><form method="dialog"><h2 id="routines-title"></h2><button class="close" aria-label="Close">Close</button></form><div id="routines-body"></div></dialog>
 <dialog id="queue" aria-labelledby="queue-title"><form method="dialog"><h2 id="queue-title">Waiting tasks</h2><button class="close" aria-label="Close">Close</button></form><div id="queue-bad" class="bad" role="alert"></div><div id="queue-body"></div></dialog>

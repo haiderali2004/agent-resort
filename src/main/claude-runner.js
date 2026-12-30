@@ -53,7 +53,7 @@ function createClaudeRunner({ env, maxTurns = 80, getKey = () => '', findProgram
     const source = agent.builder ? await builder.prepare({ cwd, signal: controller.signal, progress: (l) => on.progress('library', l) }) : ''; // the newest code, before it starts
     const steps = agent.builder ? 300 : maxTurns;
 
-    const team = agent.lead ? `\n\nYour team:\n${on.team().map((a) => `- ${a.name}, ${a.job}. Can: ${a.can}.`).join('\n')}` : '';
+    const team = agent.lead ? `\n\nYour team:\n${on.team().map((a) => `- ${a.name}, ${a.job}, in ${a.dept}. Can: ${a.can}.`).join('\n')}\n\nThe agents work in departments. When the user names a department, use only its agents. Always give a job to one agent by name, never to a department.` : '';
     const special = agentTools({ tool, agent, cwd, task, on, signal: controller.signal, free, paint, hear, pdf, ffmpeg, builder });
     const mcpServers = { resort: createSdkMcpServer({ name: 'resort', alwaysLoad: true, tools: special }) };
 

@@ -183,7 +183,7 @@ test('a continued conversation hears about new team members, notes and roles, on
     const boss = named(e, 'boss', 'Adam');
     assert.equal(times(await run(boss, 'one'), 'instructions changed'), 0);
     named(e, 'images', 'Layla');
-    const two = await run(boss, 'two'); assert.equal(times(two, 'instructions changed'), 1); assert.match(two, /Layla, Image maker\\?\. Can: write files, make pictures/);
+    const two = await run(boss, 'two'); assert.equal(times(two, 'instructions changed'), 1); assert.match(two, /Layla, Image maker, in Creative studio\\?\. Can: write files, make pictures/);
     assert.equal(times(await run(boss, 'three'), 'instructions changed'), 1);
     e.setNotes(boss, 'Always answer in Urdu.'); assert.match(await run(boss, 'four'), /Always answer in Urdu/);
     delete e.briefs[boss]; assert.equal(times(await run(boss, 'five'), 'instructions changed'), 3); // conversations from before this fix

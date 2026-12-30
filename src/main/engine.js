@@ -9,6 +9,7 @@ const { PROVIDERS } = require('./providers');
 const { isInside } = require('./inside');
 const { FileBins } = require('./file-bins');
 const { writeLog, addToIndex } = require('./log-keeper');
+const { SPARE, MAX_DEPARTMENTS, departmentOf, cleanDepartments } = require('./departments');
 const { MAX_CUSTOM, PRESETS, cleanDef, toAgent } = require('./custom');
 const { MAX_ROUTINES, STARTER, cleanRoutine } = require('./routines');
 const { REASONS, waitingTasks } = require('./queue');
@@ -94,6 +95,8 @@ class Engine extends EventEmitter {
     this.brains = {};
     this.notes = {};
     this.custom = [];
+    this.departments = cleanDepartments();
+    this.inDept = {}; // agent id -> department, only where the user chose it
     this.paused = {}; // agent id -> { why, quiet, then }: its waiting tasks start only after the user says so
     this.changes = []; // what became of each App builder task, newest first
     this.usage = []; // the numbers the SDK reported for each real task, newest first
@@ -163,6 +166,7 @@ class Engine extends EventEmitter {
       this.tasks = Array.isArray(d.tasks) ? d.tasks : [];
       this.sessions = d.sessions || {};
       this.names = d.names || {};
+      this.departments = cleanDepartments(d.departments); this.inDept = d.inDept || {};
       this.brains = d.brains || {};
       this.notes = d.notes || {};
       this.briefs = d.briefs || {};
@@ -187,8 +191,8 @@ class Engine extends EventEmitter {
   save() {
     fs.mkdirSync(path.dirname(this.dataFile), { recursive: true });
     const tmp = this.dataFile + '.tmp';
-    const { settings, sessions, names, brains, notes, custom, briefs, routines, starterGone, paused, changes, usage } = this;
-    fs.writeFileSync(tmp, JSON.stringify({ settings, sessions, names, brains, notes, custom, briefs, routines, starterGone, paused, changes, usage, tasks: this.tasks }));
+    const { settings, sessions, names, brains, notes, custom, briefs, routines, starterGone, paused, changes, usage, departments, inDept } = this;
+    fs.writeFileSync(tmp, JSON.stringify({ settings, sessions, names, brains, notes, custom, briefs, routines, starterGone, paused, changes, usage, departments, inDept, tasks: this.tasks }));
     fs.renameSync(tmp, this.dataFile);
   }
 
@@ -201,7 +205,9 @@ class Engine extends EventEmitter {
     const perAgent = {};
     const tasks = this.tasks.filter((t) => ACTIVE.has(t.status) || (perAgent[t.agentId] = (perAgent[t.agentId] || 0) + 1) <= 15);
     return {
-      agents: this.agents,
+      agents: this.agents.map((a) => (a.active ? { ...a, dept: this.deptOf(a) } : a)),
+      departments: this.departments,
+      canAddDepartment: this.departments.length < MAX_DEPARTMENTS,
       canAdd: this.custom.length < MAX_CUSTOM,
       tasks,
       settings: this.settings,
@@ -237,6 +243,28 @@ class Engine extends EventEmitter {
     if (this.active().some((a) => a.id !== exceptId && a.name.toLowerCase() === name.toLowerCase())) throw new Error(`Another agent is already called ${name}.`);
   }
 
+  deptOf(agent) { return departmentOf(agent, this.inDept, this.departments); }
+  _dept(id) { const d = this.departments.find((x) => x.id === id); if (!d) throw new Error('That department is gone.'); return d; }
+  /** Move an agent to another department. */
+  setDepartment(agentId, id) { this.agent(agentId); this.inDept[agentId] = this._dept(id).id; this._changed(true); }
+  renameDepartment(id, name) {
+    const d = this._dept(id); name = String(name || '').replace(/\s+/g, ' ').trim().slice(0, 24); if (!name) throw new Error('Give the department a name.');
+    if (this.departments.some((x) => x !== d && x.name.toLowerCase() === name.toLowerCase())) throw new Error(`There is already a department called ${name}.`);
+    d.name = name; this._changed(true);
+  }
+  addDepartment() {
+    if (this.departments.length >= MAX_DEPARTMENTS) throw new Error(`There can be ${MAX_DEPARTMENTS} departments at most.`);
+    const used = new Set(this.departments.map((d) => d.color)), has = (n) => this.departments.some((d) => d.name.toLowerCase() === n.toLowerCase());
+    let name = 'New department'; for (let i = 2; has(name); i++) name = `New department ${i}`;
+    const d = { id: `d-${randomUUID().slice(0, 8)}`, name, color: SPARE.find((c) => !used.has(c)) || SPARE[0] }; this.departments.push(d); this._changed(true); return d.id;
+  }
+  /** Only an empty one can go, so nobody is moved without the user seeing it. */
+  removeDepartment(id) {
+    this._dept(id); if (this.departments.length < 2) throw new Error('One department has to stay.');
+    if (this.active().some((a) => this.deptOf(a) === id)) throw new Error('Move its agents to another department first.');
+    this.departments = this.departments.filter((d) => d.id !== id); for (const [a, d] of Object.entries(this.inDept)) if (d === id) delete this.inDept[a]; this._changed(true);
+  }
+
   /** Make a new agent from the form. Returns its id. */
   addAgent(form, brain) {
     if (this.custom.length >= MAX_CUSTOM) throw new Error(`The island is full. You can add ${MAX_CUSTOM} agents; remove one first.`);
@@ -247,7 +275,7 @@ class Engine extends EventEmitter {
     const agent = toAgent(def);
     agent.brain = this._validBrain(agent, brain) || { provider: 'claude' };
     fs.mkdirSync(this.cwd(def.id), { recursive: true });
-    this.brains[def.id] = agent.brain;
+    this.brains[def.id] = agent.brain; if (form.dept) this.inDept[def.id] = this._dept(form.dept).id;
     this.custom.push(def); this.agents.push(agent);
     if (agent.keeper) for (const t of [...this.tasks].reverse()) if (!ACTIVE.has(t.status)) this._collect(t, true, true); // start with the history there is
     this._changed(true);
@@ -269,6 +297,7 @@ class Engine extends EventEmitter {
     if (i < 0) throw new Error('Only agents you added can be edited.');
     const old = this.custom[i], def = cleanDef({ ...form, readAll: old.readAll, lead: old.lead, keeper: old.keeper, planner: old.planner, builder: old.builder, images: old.images, video: old.video, preset: old.preset, hint: old.hint }, agentId);
     this._nameFree(def.name, agentId);
+    if (form.dept) this.inDept[agentId] = this._dept(form.dept).id;
     this.custom[i] = def; delete this.names[agentId];
     Object.assign(a, toAgent(def));
     if (brain && JSON.stringify(brain) !== JSON.stringify(a.brain)) this.setBrain(agentId, brain); else this._changed(true);
@@ -285,7 +314,7 @@ class Engine extends EventEmitter {
     this.agents = this.agents.filter((x) => x.id !== agentId);
     this.tasks = this.tasks.filter((t) => t.agentId !== agentId || keep.has(t));
     for (const k of Object.keys(this.sessions)) if (k === agentId || k.startsWith(`${agentId}:`)) delete this.sessions[k];
-    for (const m of [this.names, this.brains, this.notes, this.stations, this.paused]) delete m[agentId];
+    for (const m of [this.names, this.brains, this.notes, this.stations, this.paused, this.inDept]) delete m[agentId];
     for (const k of Object.keys(this.briefs)) if (k === agentId || k.startsWith(`${agentId}:`)) delete this.briefs[k];
     this._changed(true);
   }
@@ -450,7 +479,7 @@ class Engine extends EventEmitter {
   /** Who the instructor can give work to. */
   _team() {
     return this.active().filter((a) => !a.lead).map((a) => ({
-      name: a.name, job: a.job,
+      name: a.name, job: a.job, dept: this._dept(this.deptOf(a)).name,
       can: ['write files', a.images && 'make pictures', a.video && 'cut videos and add captions', a.planner && 'suggest improvements for this app', a.sites && 'use files from the file bins in websites', a.builder && 'change this app', 'save Word and PDF files', a.tools.includes('WebSearch') && a.brain.provider === 'claude' && 'search the web', a.tools.includes('Bash') && a.brain.provider === 'claude' && 'run commands'].filter(Boolean).join(', '),
     }));
   }
@@ -480,6 +509,8 @@ class Engine extends EventEmitter {
     const reports = jobs.map((job) => {
       const want = String(job.agent || '').trim().toLowerCase();
       const to = this.active().find((a) => !a.lead && a.name.toLowerCase() === want) || this.active().find((a) => !a.lead && a.job.toLowerCase() === want);
+      const group = !to && this._team().filter((a) => a.dept.toLowerCase() === want.replace(/ department$/, ''));
+      if (group?.length) return async () => `### ${job.agent} is a department, and a job needs one agent. Its agents are: ${group.map((a) => `${a.name} (${a.job})`).join(', ')}.`;
       if (!to) return async () => `### ${job.agent}: nobody has that name. The team is: ${this._team().map((a) => `${a.name} (${a.job})`).join(', ')}.`;
       if ((lead.handouts = (lead.handouts || 0) + 1) > MAX_HANDOUTS) return async () => `### ${to.name}: not started. One instruction can give out ${MAX_HANDOUTS} jobs at most. Report what is done and what is left.`;
       let kid;

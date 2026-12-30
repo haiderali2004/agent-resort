@@ -39,5 +39,7 @@ contextBridge.exposeInMainWorld('resort', {
   binShow: (id) => call('bin-show', id),
   binText: (id) => call('bin-text', id),
   onEscape: (fn) => { ipcRenderer.on('escape', () => fn()); },
+  setDepartment: (agentId, id) => call('set-department', agentId, id),
+  department: (what, ...args) => call('department', what, ...args),
   onState: (fn) => { ipcRenderer.on('state', (_e, s) => fn(s)); },
 });

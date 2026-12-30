@@ -3,6 +3,7 @@ import { BINS } from '../main/file-kinds.js';
 import { betterAgent, joinDrafts } from '../main/better-agent.js';
 import { openBin, refresh, setupFiles } from './files.js';
 import { saveTask, setupRoutines } from './routines.js';
+import { drawTabs, membersOf, openDept, pickTab, setupDepartments, shown } from './departments.js';
 import { openQueue, placeText, queueCards, refreshQueue, setupQueue } from './queue.js';
 import { waitingTasks } from '../main/queue.js';
 import { filesCard } from './use-files.js';
@@ -48,7 +49,7 @@ function doing(id) {
 
 function select(id, follow = true) {
   drafts[selected] = $('#prompt').value; clips[selected] = attached; attached = clips[id] || []; drawAttached();
-  selected = id; $('#prompt').value = drafts[id] || '';
+  selected = id; $('#prompt').value = drafts[id] || ''; if (shown && agentOf(id).dept !== shown) pickTab(null, false);
   world.select(id, follow); draw(true);
   $(`#crew [data-id="${id}"]`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 }
@@ -74,8 +75,8 @@ function dot(a) { const d = el('span', { className: 'dot', textContent: a.name[0
 
 function drawCrew() {
   const nav = $('#crew'), all = active(), many = all.length > 7, find = $('#find');
-  nav.classList.toggle('many', many); find.hidden = !many; if (!many) find.value = '';
-  const q = find.value.trim().toLowerCase(), show = q ? all.filter((a) => `${a.name} ${a.job}`.toLowerCase().includes(q)) : all;
+  drawTabs(); nav.classList.toggle('many', many); $('#stage').classList.toggle('many', many); find.hidden = !many; if (!many) find.value = '';
+  const q = find.value.trim().toLowerCase(), show = q ? all.filter((a) => `${a.name} ${a.job}`.toLowerCase().includes(q)) : shown ? all.filter((a) => a.dept === shown) : all;
   const ids = show.map((a) => a.id + a.color).join() || 'none';
   if (nav.dataset.ids !== ids) { nav.dataset.ids = ids; nav.replaceChildren(...show.map((a) => { const b = el('button', { onclick: () => select(a.id) }, dot(a), el('span', { className: 'name' }), el('small')); b.dataset.id = a.id; return b; })); if (!show.length) nav.append(el('p', { className: 'none', textContent: 'No agent matches that.' })); }
   for (const b of nav.querySelectorAll('button')) {
@@ -114,11 +115,17 @@ function drawWho() {
         el('button', { textContent: 'Fresh start', title: 'Forget the conversation so far. Files stay.', onclick: act(async () => { await window.resort.newConversation(a.id); $('#ask-note').textContent = 'Next task starts with a clean memory.'; }) }),
         a.custom ? el('button', { textContent: 'Edit', onclick: () => openMaker(agentOf(a.id)) }) : null,
         a.builder ? el('button', { id: 'who-changes', textContent: 'App changes', onclick: openChanges }) : null),
-      el('div', { className: 'brain' }));
+      el('div', { className: 'in-dept' }), el('div', { className: 'brain' }));
     const box = el('textarea', { rows: 5, maxLength: 6000, value: state.notes[a.id] || '', placeholder: 'Your brand, your style, things to always or never do' });
     box.setAttribute('aria-label', `Standing notes for ${a.name}`);
     box.onchange = act(() => window.resort.notes(a.id, box.value));
     w.append(el('details', { className: 'notes' }, el('summary', { textContent: 'Standing notes, sent with every task' }), box));
+  }
+  const dp = w.querySelector('.in-dept'), dKey = JSON.stringify([a.id, a.dept, state.departments]);
+  if (dp.dataset.key !== dKey) {
+    dp.dataset.key = dKey; const sel = el('select', { id: 'in-dept' }, ...state.departments.map((d) => el('option', { value: d.id, textContent: d.name }))); sel.value = a.dept;
+    sel.onchange = async () => { if (await act(() => window.resort.setDepartment(a.id, sel.value).then(() => true))() !== true) sel.value = a.dept; };
+    dp.replaceChildren(el('label', { htmlFor: 'in-dept', textContent: 'Department' }), sel);
   }
   const b = w.querySelector('.brain'), br = a.brain, cur = br.provider === 'claude' ? 'claude' : `${br.provider}|${br.model}`, bKey = `${a.id}|${cur}|${freeModels?.length || 0}|${a.web}|${a.commands}`;
   if (b.dataset.key !== bKey) {
@@ -268,6 +275,7 @@ function syncPeople() {
     if (!tags.has(a.id)) { const n = el('div', { className: 'tag' }, el('span'), el('b')); tags.set(a.id, n); $('#labels').append(n); }
   }
   for (const id of [...world.people.keys()]) if (!now.some((a) => a.id === id)) { world.remove(id); tags.get(id)?.remove(); tags.delete(id); delete drafts[id]; }
+  world.seat(state.departments.map((d) => ({ id: d.id, color: d.color, agents: now.filter((a) => a.dept === d.id).map((a) => a.id) })));
   if (!agentOf(selected)) { selected = now[0].id; $('#prompt').value = drafts[selected] || ''; world.select(selected, false); }
 }
 
@@ -339,6 +347,7 @@ async function arrived(id) { state = await window.resort.state(); draw(); select
 
 const COLORS = [['#e4577b', 'Pink'], ['#ff7a59', 'Coral'], ['#e8954a', 'Orange'], ['#f5b82e', 'Yellow'], ['#6fbf73', 'Green'], ['#4fc0b5', 'Teal'], ['#5fa8e0', 'Blue'], ['#9a86f0', 'Purple'], ['#c58be0', 'Lilac'], ['#a9b7bd', 'Grey']];
 function openMaker(a) {
+  $('#m-dept').replaceChildren(...(a ? [] : [el('option', { value: '', textContent: 'Choose for me, from the job' })]), ...state.departments.map((d) => el('option', { value: d.id, textContent: d.name }))); $('#m-dept').value = a?.dept || '';
   const color = a?.color || COLORS[Math.floor(Math.random() * COLORS.length)][0], colors = COLORS.some(([c]) => c === color) ? COLORS : [...COLORS, [color, 'Current']];
   $('#maker-title').textContent = a ? `Edit ${a.name}` : 'Make an agent'; $('#m-save').textContent = a ? 'Save changes' : 'Add to the island';
   $('#m-name').value = a?.name || ''; $('#m-job').value = a?.job || ''; $('#m-role').value = a?.role || ''; $('#m-hat').value = a?.hat || 'cap';
@@ -358,7 +367,7 @@ function openMaker(a) {
   $('#maker-form').onsubmit = async (e) => {
     e.preventDefault();
     const [provider, model] = brain.value.split('|');
-    const form = { name: $('#m-name').value, job: $('#m-job').value, role: $('#m-role').value, hat: $('#m-hat').value, color: $('#m-colors input:checked').value, web: $('#m-web').checked, commands: $('#m-commands').checked };
+    const form = { name: $('#m-name').value, job: $('#m-job').value, role: $('#m-role').value, hat: $('#m-hat').value, dept: $('#m-dept').value, color: $('#m-colors input:checked').value, web: $('#m-web').checked, commands: $('#m-commands').checked };
     try {
       if (a) await window.resort.editAgent(a.id, form, { provider, model }); else await arrived(await window.resort.addAgent(form, { provider, model }));
       $('#maker').close();
@@ -371,11 +380,14 @@ function openMaker(a) {
 const put = (n, p, dy) => { n.style.display = p.on ? '' : 'none'; if (p.on) n.style.transform = `translate(${p.x}px, ${p.y}px) translate(-50%, ${dy})`; };
 function drawLabels() {
   for (const [n, s] of signs) put(n, world.project(s.at), '-50%');
-  const placed = [];
+  const placed = []; drawAreas(placed);
   for (const b of binTags.values()) { const at = world.project(b.top); put(b.name, at, '-50%'); if (at.on) placed.push({ x: at.x, y: at.y + 13, half: b.name.textContent.length * 4 + 10, h: 26 }); put(b.count, world.project(b.low), '-50%'); }
   put(keepTag, world.project(world.keeper.top), '-50%');
+  // From far away a full island shows only the names that matter now. The rest appear on pointing at someone, or on coming closer.
+  const quiet = active().length > 12 && world.camera.position.distanceTo(world.controls.target) > 36;
   for (const a of active()) {
     const n = tags.get(a.id), d = doing(a.id), p = world.project(world.headOf(a.id));
+    if (quiet && d.kind === 'idle' && a.id !== pointed && a.id !== selected) p.on = false;
     // Tags that would cover each other are stacked. Sizes are estimated, so no layout work per frame.
     const half = Math.max(a.name.length * 8 + 22, d.kind === 'idle' ? 0 : Math.min(232, d.text.length * 7.4 + 22)) / 2, h = d.kind === 'idle' ? 26 : 56;
     for (let hit; p.on && (hit = placed.find((q) => Math.abs(q.x - p.x) < q.half + half && p.y > q.y - q.h && q.y > p.y - h));) p.y = hit.y - hit.h - 2;
@@ -386,6 +398,20 @@ function drawLabels() {
   }
 }
 
+let pointed = null; // the agent under the pointer
+const areaTags = [];
+/** The name of each department on the ground beside its chairs. */
+function drawAreas(placed) {
+  const areas = world.areas || [];
+  while (areaTags.length < areas.length) { const n = el('button', { className: 'area' }, el('span'), el('small')); n.onclick = () => openDept(n.dataset.id); areaTags.push(n); $('#bins').append(n); }
+  areaTags.forEach((n, i) => {
+    const g = areas[i], d = g && state.departments.find((x) => x.id === g.id); if (!d) { n.style.display = 'none'; return; }
+    if (n.dataset.id !== d.id) n.dataset.id = d.id; if (n.children[0].textContent !== d.name) n.children[0].textContent = d.name; n.style.setProperty('--c', d.color);
+    const who = new Set(membersOf(d.id).map((a) => a.id)), w = state.tasks.filter((t) => who.has(t.agentId) && (t.status === 'running' || t.status === 'waiting')).length, text = w ? `${w} working` : ''; if (n.children[1].textContent !== text) n.children[1].textContent = text; n.children[1].hidden = !w;
+    const at = world.project(g.at); put(n, at, '-50%'); if (at.on) placed.push({ x: at.x, y: at.y + 14, half: d.name.length * 4.2 + (w ? 44 : 14), h: 28 }); // name tags step aside
+  });
+}
+
 async function start() {
   state = await window.resort.state();
   world = new World($('#island'), active());
@@ -393,22 +419,24 @@ async function start() {
   const reload = async () => { state = await window.resort.state(); draw(); };
   setupBins(); setupFiles(); setupRoutines({ el, state: () => state, reload, show: arrived }); setupQueue({ el, state: () => state, reload, toast }); setupChanges({ el, state: () => state, updateView }); setupUsage({ el, state: () => state });
   keepTag = el('button', { className: 'bin-name', id: 'open-queue', textContent: 'Queue keeper', onclick: openQueue }); keepTag.style.setProperty('--c', '#2fb35f'); $('#bins').append(keepTag);
+  setupDepartments({ el, dot, doing, state: () => state, reload, select, redraw: () => drawCrew(), fly: (id) => { if (!id) world.overview(); else if (!world.visit(id)) { const one = membersOf(id)[0]; if (one) world.select(one.id, true); } } });
   selected = active()[0].id; world.select(selected, false); draw(true);
   window.resort.onState((s) => { state = s; draw(); });
 
   const canvas = $('#island'); let down;
   canvas.addEventListener('pointerdown', (e) => { down = [e.clientX, e.clientY]; });
   canvas.addEventListener('pointerup', (e) => { if (down && Math.hypot(e.clientX - down[0], e.clientY - down[1]) < 5) { const { agent, bin, queue } = world.pick(e.clientX, e.clientY); if (agent) select(agent); else if (bin) pickBin(bin); else if (queue) openQueue(); } });
-  canvas.addEventListener('pointermove', (e) => { const { agent, bin, queue } = e.buttons ? {} : world.pick(e.clientX, e.clientY); canvas.classList.toggle('over', !!(agent || bin || queue)); world.delivery.hover(bin); });
-  canvas.addEventListener('pointerleave', () => world.delivery.hover(null));
+  canvas.addEventListener('pointermove', (e) => { const { agent, bin, queue } = e.buttons ? {} : world.pick(e.clientX, e.clientY); pointed = agent; canvas.classList.toggle('over', !!(agent || bin || queue)); world.delivery.hover(bin); });
+  canvas.addEventListener('pointerleave', () => { pointed = null; world.delivery.hover(null); });
   new ResizeObserver(() => { world.resize(); world.render(); drawLabels(); }).observe($('#stage'));
+  $('#depts').addEventListener('wheel', (e) => { if (!e.deltaX) { $('#depts').scrollLeft += e.deltaY; e.preventDefault(); } }, { passive: false });
 
   $('#attach').onclick = act(async () => { const got = await window.resort.pickFiles(); attached = [...new Set([...attached, ...got])].slice(0, 10); drawAttached(); drawFit(); $('#prompt').focus(); });
   $('#prompt').oninput = drawFit;
   $('#find').oninput = drawCrew;
   $('#find').onkeydown = (e) => { if (e.key === 'Enter') $('#crew button')?.click(); if (e.key === 'Escape') { e.target.value = ''; drawCrew(); } };
   $('#crew').addEventListener('wheel', (e) => { if (!e.deltaX) { $('#crew').scrollLeft += e.deltaY; e.preventDefault(); } }, { passive: false });
-  $('#overview').onclick = () => world.overview();
+  $('#overview').onclick = () => pickTab(null);
   $('#mode-practice').onclick = act(() => window.resort.settings({ mode: 'practice' }));
   $('#mode-live').onclick = act(() => window.resort.settings({ mode: 'live' }));
   $('#open-list').onclick = () => { drawList(); $('#list').showModal(); };

@@ -42,7 +42,7 @@ function createPracticeRunner({ stepMs = 4500 } = {}) {
     });
     if (agent.lead) {
       await wait(); on.say('I will ask two agents, then report back.'); await wait();
-      const team = on.team().slice(-2);
+      const named = on.team().filter((a) => task.prompt.toLowerCase().includes(a.name.toLowerCase())), team = (named.length ? named : on.team()).slice(-2);
       if (team.length) await on.handOut(team.map((a) => ({ agent: a.name, task: `Practice job from ${agent.name}` })));
       if (controller.signal.aborted) throw new Error('stopped');
       return { text: `This was a practice run. ${team.map((a) => a.name).join(' and ') || 'Nobody'} pretended to work for me. Switch to Live to get the real thing.` };

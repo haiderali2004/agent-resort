@@ -813,3 +813,41 @@ test('one OK for publishing covers one time only, and the planner gets facts wit
   const b = e.addPreset('builder'); assert.throws(() => e.setBrain(b, { provider: 'zai', model: 'glm-4.7-flash' }), /only with Claude/);
   e.close();
 });
+
+test('departments: everyone lands somewhere sensible, moves are kept, and only empty ones can go', async () => {
+  const fs = require('fs'), os = require('os'), path = require('path'), { Engine } = require('../src/main/engine'), { PRESETS } = require('../src/main/custom'), D = require('../src/main/departments');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'resort-dept-')), open = () => new Engine({ agents: require('../src/main/agents'), dataFile: path.join(dir, 'd.json'), workspace: path.join(dir, 'w'), runners: { practice: async () => ({ text: 'ok' }) } });
+  let e = open(); const of = (id) => e.snapshot().agents.find((a) => a.id === id).dept;
+  assert.deepEqual(['web', 'posts', 'research', 'helper'].map(of), ['build', 'studio', 'ideas', 'office']);
+  for (const id of Object.keys(PRESETS)) assert.ok(D.DEPARTMENTS.some((d) => d.id === D.departmentOf({ id: 'x', preset: id, job: '' }, {}, D.DEPARTMENTS)));
+  const mk = (job, dept) => e.addAgent({ name: job, job, role: 'You do this job well.', hat: 'cap', color: '#6fbf73', dept }, { provider: 'claude' });
+  assert.equal(of(mk('Logo designer')), 'studio'); assert.equal(of(mk('Maths tutor', 'sales')), 'sales'); assert.throws(() => mk('Nobody', 'gone'), /gone/); assert.ok(!e.agents.some((a) => a.job === 'Nobody'));
+  const id = e.addDepartment(); e.renameDepartment(id, '  Shop  floor '); e.setDepartment('web', id); assert.equal(of('web'), id);
+  assert.throws(() => e.renameDepartment(id, 'sales'), /already/); assert.throws(() => e.renameDepartment(id, ' '), /name/); assert.throws(() => e.setDepartment('web', 'nope'), /gone/); assert.throws(() => e.removeDepartment(id), /Move its agents/);
+  assert.equal(e._team().find((a) => a.name === 'Zara').dept, 'Shop floor');
+  e.close(); e = open(); assert.equal(of('web'), id); assert.equal(e.departments.find((d) => d.id === id).name, 'Shop floor');
+  e.setDepartment('web', 'build'); e.removeDepartment(id); assert.ok(!e.departments.some((d) => d.id === id));
+  e.setDepartment('web', 'sales'); e.setDepartment('research', 'sales'); e.removeDepartment('build'); assert.equal(of('web'), 'sales'); // a type whose own department is gone
+  while (e.snapshot().canAddDepartment) e.addDepartment(); assert.throws(() => e.addDepartment(), /at most/);
+  const lead = e.addPreset('boss'), t = { id: 't', agentId: lead, log: [], mode: 'practice' }; assert.match(await e._handOut(t, [{ agent: 'Sales department', task: 'x' }], new AbortController().signal), /is a department.*Zara/s);
+  e.close();
+});
+
+test('seating: departments sit together, nobody loses a chair, and a big one is split only when it must be', () => {
+  const { seatPlan } = require('../src/main/departments');
+  const look = (sizes) => { const p = seatPlan(sizes), used = new Set(), got = sizes.map(() => 0); for (const g of p) { assert.equal(g.first, got[g.team]); got[g.team] += g.size; for (let i = 0; i < g.size; i++) { const k = g.row + (g.from + i); assert.ok(g.from + i < 12 && !used.has(k), k); used.add(k); } } assert.deepEqual(got, sizes); return p; };
+  assert.equal(look([1, 1, 1, 1]).every((g) => g.row === 'pool'), true); assert.deepEqual(look([]), []);
+  assert.equal(look([2, 4, 4, 3, 4, 2]).length, 6); assert.equal(look([12, 12]).length, 2); assert.equal(look([24]).length, 2); assert.equal(look([9, 9, 6]).length, 4); assert.equal(look([0, 5, 0, 7]).length, 2);
+  assert.ok(look([2, 4, 4, 4, 4, 1]) && seatPlan([2, 4, 4, 4, 4, 1], ['lawn', 'pool', 'pool', 'lawn', 'pool', 'lawn']).find((g) => g.team === 3).row === 'lawn'); // one move does not send others across the island
+  let n = 1; for (let i = 0; i < 400; i++) { const s = []; let left = 24; for (let k = 0; k < 10; k++) { n = (n * 16807) % 2147483647; const x = Math.min(left, n % 7); s.push(x); left -= x; } look(s); }
+});
+
+test('changing chairs: a resting agent is moved, a working one stays at work and goes to the new chair later', () => {
+  const { w, people, run } = islandWith(6), ids = people.map((p) => p.id), at = (p) => p.m.root.position, near = (p, v) => Math.hypot(at(p).x - v.x, at(p).z - v.z);
+  const teams = (a, b) => w.seat([{ id: 'one', color: '#ff0000', agents: a }, { id: 'two', color: '#00ff00', agents: b }]);
+  run(0.1); w.go(ids[0], 'library'); run(20); w.go(ids[1], 'desk'); run(1); // one at work, one walking
+  const before = at(people[0]).clone(); teams([ids[3], ids[0], ids[1]], [ids[2], ids[4], ids[5]]); assert.ok(near(people[0], before) < 0.01);
+  for (const i of [2, 3, 4, 5]) assert.ok(near(people[i], people[i].chairAt) < 0.01);
+  w.go(ids[0], 'pool'); run(3); teams([ids[0]], ids.slice(1)); w.go(ids[1], 'pool'); run(40);
+  for (const p of people) { assert.ok(near(p, p.chairAt) < 0.05, p.id); assert.equal(p.place, 'pool'); } assert.equal(new Set(people.map((p) => p.seat)).size, 6); assert.equal(w.areas.length, 2);
+});
