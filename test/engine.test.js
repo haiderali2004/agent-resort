@@ -862,3 +862,13 @@ test('OpenRouter: a busy model is not called your own limit', () => {
   const plain = say('API Error: 429 Rate limit exceeded'); assert.match(plain, /may be used up/); assert.doesNotMatch(plain, /busy/);
   assert.match(say('401 invalid api key'), /did not accept the key/); assert.equal(say('something else'), null);
 });
+
+test('right-click: the menu fits the spot, and is empty where there is nothing to do', () => {
+  const { menuFor } = require('../src/main/right-click'), names = (p, ...more) => menuFor({ editFlags: {}, selectionText: '', mediaType: 'none', dictionarySuggestions: [], ...p }, {}, ...more).map((i) => i.label || '-');
+  const flags = { canCut: false, canCopy: false, canPaste: true };
+  assert.deepEqual(names({ isEditable: true, editFlags: flags }), ['Undo', 'Redo', '-', 'Cut', 'Copy', 'Paste', 'Select all']);
+  assert.equal(menuFor({ isEditable: true, editFlags: flags, dictionarySuggestions: [] }, {}).find((i) => i.label === 'Copy').enabled, false);
+  assert.deepEqual(names({ isEditable: true, misspelledWord: 'laptp', dictionarySuggestions: ['laptop'] }).slice(0, 2), ['laptop', '-']);
+  assert.deepEqual(names({ selectionText: 'hi' }, 'whole'), ['Copy']); assert.deepEqual(names({}, 'whole'), ['Copy all of this text']); assert.deepEqual(names({}), []);
+  assert.deepEqual(names({ mediaType: 'image', hasImageContents: true }), ['Copy picture']);
+});

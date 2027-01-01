@@ -19,6 +19,7 @@ Last updated: 2027-01-02
 - v0.3.2: Z.ai as a second free service, now Leo's default. Services live in `src/main/providers.js`
 - v0.4: add, edit and remove agents in the app (`src/main/custom.js`), six ready-made ones, room for 12
 - v0.4.1: five more ready-made agents: client finder, listing writer, clip planner, PC deal checker, exam maker
+- Right-click menu: cut, copy, paste, spelling, copy a picture or a whole answer (`right-click.js`)
 - OpenRouter errors say whether the model is busy or the user's own free limit is used up (`providers.js`)
 - Departments (`departments.js` for who belongs where and the seat plan, `renderer/departments.js` for tabs and page, `seat`, `visit` and the mats in `renderer/world.js`). Kept in `resort.json` as `departments` and `inDept`; `inDept` holds only what the user chose
 - Usage page (`usage.js` for the rules, `renderer/usage.js` for the page, opened from Settings): the runner passes the SDK's final message on through `on.usage`, and the engine keeps `usage` and `duration_ms` per real task in `resort.json`
@@ -41,7 +42,7 @@ Last updated: 2027-01-02
 
 ## Tested
 - v0.3 packaged app on Linux: a full task through the real Claude Code program, update check, damaged and good downloads
-- `npm test`: 74 tests, of which the App builder's check runs the 62 in `engine.test.js`. Nine others of them drive the real Claude Code program against a fake local API
+- `npm test`: 75 tests, of which the App builder's check runs the 63 in `engine.test.js`. Nine others of them drive the real Claude Code program against a fake local API
 - The full app in Practice mode on Linux, checked with screenshots
 - The owner started v0.1 on Windows 10 with Node 26, and confirmed v0.3.2 works
 

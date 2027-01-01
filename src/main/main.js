@@ -1,5 +1,5 @@
 'use strict';
-const { app, BrowserWindow, ipcMain, shell, Notification, session, clipboard, nativeImage, dialog, protocol } = require('electron');
+const { app, BrowserWindow, ipcMain, shell, Notification, session, clipboard, nativeImage, dialog, protocol, Menu } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { Engine } = require('./engine');
@@ -16,6 +16,7 @@ const { BINS } = require('./file-kinds');
 const { SCHEME, serve } = require('./file-scheme');
 const { AppBuilder } = require('./app-builder');
 const { writeIsland } = require('./island-facts');
+const { menuFor } = require('./right-click');
 const { Updater } = require('./updater');
 const { createPracticeRunner } = require('./practice-runner');
 
@@ -38,6 +39,11 @@ function createWindow() {
   });
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   // Esc also has to work while the keyboard is inside a previewed page.
+  win.webContents.on('context-menu', async (_e, p) => {
+    const page = win.webContents, spot = `document.elementFromPoint(${Number(p.x)}, ${Number(p.y)})?.closest('.result, .task h3')?.innerText || ''`;
+    const whole = p.isEditable || p.selectionText || p.frame !== page.mainFrame ? '' : await page.executeJavaScript(spot).catch(() => '');
+    const items = menuFor(p, page, whole, (t) => clipboard.writeText(t)); if (items.length && !win.isDestroyed()) Menu.buildFromTemplate(items).popup({ window: win, frame: p.frame });
+  });
   win.webContents.on('before-input-event', (_e, k) => { if (k.type === 'keyDown' && k.key === 'Escape') win.webContents.send('escape'); });
   win.webContents.on('will-navigate', (e) => e.preventDefault());
   win.loadFile(path.join(__dirname, '../renderer/index.html'), { hash: TEST ? 'test' : '' });
