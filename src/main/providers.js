@@ -6,6 +6,9 @@
 const get = (url, key, more = {}) => fetch(url, { signal: AbortSignal.timeout(15000), ...more, headers: { Authorization: `Bearer ${key}`, ...more.headers } });
 const code = (text, ...codes) => new RegExp(`\\b(${codes.join('|')})\\b`).test(text);
 
+/** OpenRouter's day ends at midnight UTC. Shown in this computer's own time. */
+const resetAt = () => new Date(new Date().setUTCHours(24, 0, 0, 0)).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+
 const ZAI_FREE = [{ id: 'glm-4.7-flash', name: 'GLM-4.7-Flash' }, { id: 'glm-4.5-flash', name: 'GLM-4.5-Flash' }];
 
 const PROVIDERS = {
@@ -49,7 +52,11 @@ const PROVIDERS = {
     keyOk: (k) => /^sk-or-[\w-]{10,200}$/.test(k),
     keyHint: 'It starts with sk-or-',
     error(text) {
-      if (/\b429\b|rate.?limit/i.test(text)) return 'The free limit was reached. OpenRouter allows 20 requests a minute and a set number a day (50 without buying credit). Wait a little, then press Try again.';
+// Its own limits are named in the text. "Provider returned error" is the company running the model, and is not about this account.
+      if (/free-models-per-day/i.test(text)) return `Your free OpenRouter requests for today are used up (50 a day without buying credit). They start again at ${resetAt()}. Until then, choose Z.ai or Claude in the Brain menu.`;
+      if (/free-models-per-min/i.test(text)) return 'That was more than 20 free requests in one minute. Wait a minute, then press Try again.';
+      if (/provider returned error|upstream|overloaded|\b(502|503|529)\b/i.test(text)) return 'This free model is busy right now. It is not your own limit. Choose Picked automatically or another model in the Brain menu, then press Try again. Failed tries can also count toward your free requests.';
+      if (/\b429\b|rate.?limit/i.test(text)) return 'OpenRouter is limiting requests right now. Wait a few minutes, then press Try again. If it keeps happening, your free requests for today may be used up.';
       if (/\b402\b|insufficient|negative balance/i.test(text)) return 'OpenRouter says the account balance is below zero, which also blocks free models.';
       if (/data policy|privacy/i.test(text)) return 'Your OpenRouter privacy settings block this free model. Check openrouter.ai/settings/privacy.';
       if (/\b401\b|\b403\b|api key|authenticat|login/i.test(text)) return 'OpenRouter did not accept the key. Save it again in Settings.';

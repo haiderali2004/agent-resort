@@ -1,6 +1,6 @@
 # Agent Resort - progress
 
-Last updated: 2026-12-30
+Last updated: 2027-01-02
 
 ## Built
 - Electron desktop app with a 3D island (Three.js), four characters, five work places and a pool
@@ -19,6 +19,7 @@ Last updated: 2026-12-30
 - v0.3.2: Z.ai as a second free service, now Leo's default. Services live in `src/main/providers.js`
 - v0.4: add, edit and remove agents in the app (`src/main/custom.js`), six ready-made ones, room for 12
 - v0.4.1: five more ready-made agents: client finder, listing writer, clip planner, PC deal checker, exam maker
+- OpenRouter errors say whether the model is busy or the user's own free limit is used up (`providers.js`)
 - Departments (`departments.js` for who belongs where and the seat plan, `renderer/departments.js` for tabs and page, `seat`, `visit` and the mats in `renderer/world.js`). Kept in `resort.json` as `departments` and `inDept`; `inDept` holds only what the user chose
 - Usage page (`usage.js` for the rules, `renderer/usage.js` for the page, opened from Settings): the runner passes the SDK's final message on through `on.usage`, and the engine keeps `usage` and `duration_ms` per real task in `resort.json`
 - Bin files in websites (`site-files.js` for search, the request and the copying; `renderer/use-files.js` for the question): only agents with `sites` in `agents.js` get `find_files` and `use_files`. `files.json` also keeps the copies, so they are never listed, and a short task title for new files
@@ -40,7 +41,7 @@ Last updated: 2026-12-30
 
 ## Tested
 - v0.3 packaged app on Linux: a full task through the real Claude Code program, update check, damaged and good downloads
-- `npm test`: 73 tests, of which the App builder's check runs the 61 in `engine.test.js`. Nine others of them drive the real Claude Code program against a fake local API
+- `npm test`: 74 tests, of which the App builder's check runs the 62 in `engine.test.js`. Nine others of them drive the real Claude Code program against a fake local API
 - The full app in Practice mode on Linux, checked with screenshots
 - The owner started v0.1 on Windows 10 with Node 26, and confirmed v0.3.2 works
 

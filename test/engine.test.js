@@ -851,3 +851,14 @@ test('changing chairs: a resting agent is moved, a working one stays at work and
   w.go(ids[0], 'pool'); run(3); teams([ids[0]], ids.slice(1)); w.go(ids[1], 'pool'); run(40);
   for (const p of people) { assert.ok(near(p, p.chairAt) < 0.05, p.id); assert.equal(p.place, 'pool'); } assert.equal(new Set(people.map((p) => p.seat)).size, 6); assert.equal(w.areas.length, 2);
 });
+
+test('OpenRouter: a busy model is not called your own limit', () => {
+  const { PROVIDERS } = require('../src/main/providers'), say = (t) => PROVIDERS.openrouter.error(t);
+  assert.match(say('API Error: Request rejected (429) · Provider returned error'), /model is busy.*not your own limit/);
+  assert.match(say('429 {"error":{"message":"Provider returned error","metadata":{"raw":"x:free is temporarily rate-limited upstream"}}}'), /busy/);
+  assert.match(say('API Error: 529 overloaded_error'), /busy/);
+  assert.match(say('API Error: 429 Rate limit exceeded: free-models-per-day. Add 10 credits'), /today are used up.*start again at .*\d/);
+  assert.match(say('429 Rate limit exceeded: free-models-per-min'), /one minute/);
+  const plain = say('API Error: 429 Rate limit exceeded'); assert.match(plain, /may be used up/); assert.doesNotMatch(plain, /busy/);
+  assert.match(say('401 invalid api key'), /did not accept the key/); assert.equal(say('something else'), null);
+});
